@@ -6,6 +6,7 @@
 [![Runtime](https://img.shields.io/badge/Runtime-AXIM--OS%20Exclusive-26F2B8?style=flat-square)](docs/AXIM_SECURITY_GATE.md)
 [![CUDA](https://img.shields.io/badge/CUDA-Zero%20%28Blocked%29-FF486E?style=flat-square)](docs/AXIM_SECURITY_GATE.md)
 [![Graphics](https://img.shields.io/badge/Graphics-Vulkan%20SPIR--V%20%7C%20Metal%20%7C%20DX12-3CA5FF?style=flat-square)](docs/ARCHITECTURE.md)
+[![MCP BYOM](https://img.shields.io/badge/MCP-Bring%20Your%20Own%20Model%20%28No--Code%29-A855F7?style=flat-square)](docs/MCP_BYOM_GUIDE.md)
 
 **Bolu Engine** is Cognitus Lab's customized 2D & 3D engine built on a C++ Godot 4.7.2 foundation, engineered for **maximum visual fidelity (C++)**, **compiled memory-safe enforcement & NPC intelligence (Rust)**, and **100% AXIM-OS exclusivity** across NVIDIA, AMD, Intel, and Apple Silicon — with **zero CUDA dependency**.
 
@@ -92,7 +93,26 @@ python3 examples/bolu_axim_showcase/scripts/simulation_harness.py
 
 ---
 
+## No-Code Creation via MCP (Bring Your Own Model)
+
+Don't know how to code or configure GPU rendering? Connect **any AI model you already use** (Claude, ChatGPT, Gemini, Cursor, Windsurf, Antigravity, or local **Ollama**) to Bolu's zero-dependency **MCP Server** (`tools/bolu_mcp/server.py`) and build, import assets into, and GPU-render games in plain English:
+
+```bash
+# Verify all 7 no-code MCP tools end-to-end
+python3 tools/bolu_mcp/test_mcp_server.py
+
+# Or run directly with any local/cloud OpenAI-compatible model (BYOM)
+BYOM_BASE_URL=http://localhost:11434/v1 BYOM_MODEL=qwen2.5:7b \
+  python3 tools/bolu_mcp/byom_agent.py "Create a 2D arena game called Neon Pulse and render a preview"
+```
+
+See the full [MCP & Bring Your Own Model Guide](docs/MCP_BYOM_GUIDE.md).
+
+---
+
 ## Documentation
+
+- [MCP & Bring Your Own Model Guide](docs/MCP_BYOM_GUIDE.md) — No-code game creation & rendering with Claude, Cursor, Ollama, OpenAI, or Gemini
 
 - [System Architecture](docs/ARCHITECTURE.md) — C++ core, Rust FFI boundary, zero-copy Vulkan/Metal graphics, and `AximRuntime` / `AximNPCMemory` APIs
 - [AXIM-OS Security & Exclusivity Gate](docs/AXIM_SECURITY_GATE.md) — Hard enforcement codes, anti-CUDA guard, Keygen.sh / `~/.axim/license.seal` validation

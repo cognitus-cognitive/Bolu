@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "bolu-axim": {
+      "command": "python3",
+      "args": ["tools/bolu_mcp/server.py"],
+      "env": {
+        "AXIM_LICENSE_KEY": "<YOUR_AXIM_LICENSE_KEY>"
+      }
+    }
+  }
+}
