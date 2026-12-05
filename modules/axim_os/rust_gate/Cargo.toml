@@ -1,0 +1,26 @@
+[package]
+name = "bolu_axim_gate"
+version = "0.1.0"
+edition = "2021"
+description = "Compiled Rust AXIM-OS exclusivity gate and persistent SIMD NPC memory core for Bolu Engine"
+license = "Proprietary"
+
+[lib]
+name = "bolu_axim_gate"
+crate-type = ["staticlib"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+ureq = { version = "2", features = ["json"] }
+libloading = "0.8"
+
+# Anti-Reverse-Engineering & Binary Stripping Profile (matches AXIM-OS & Axim-Memory-SDK)
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = false

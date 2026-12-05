@@ -1,0 +1,12 @@
+{
+  "engine": "Bolu Engine (AXIM-OS Exclusive)",
+  "showcase": "AXIM Sentinel: Memory Arena",
+  "ticks_simulated": 300,
+  "final_score": 550,
+  "npc_memories_stored": 4,
+  "npc_memory_recalls": 6,
+  "axim_gfx_backend": "Metal",
+  "axim_gfx_device": "Apple M3",
+  "zero_cuda": true,
+  "preview_image": "docs/assets/bolu_axim_showcase_preview.png"
+}

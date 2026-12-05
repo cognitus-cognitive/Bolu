@@ -1,0 +1,34 @@
+{
+  "__header__": {
+    "fileType": "LDtk Project JSON",
+    "app": "LDtk",
+    "doc": "https://ldtk.io/json"
+  },
+  "bolu_metadata": {
+    "engine": "Bolu Engine (AXIM-OS Exclusive)",
+    "arena_name": "Sector 01 — Zero-Copy Forge",
+    "target_fps": 60,
+    "audio_stem": "assets/audio/sector01_pulse.ogg"
+  },
+  "levels": [
+    {
+      "identifier": "Arena_01",
+      "pxWid": 1280,
+      "pxHei": 720,
+      "bgColor": "#0B1020",
+      "player_spawn": [240, 360],
+      "sentinel_spawn": [1040, 360],
+      "energy_cores": [
+        { "id": "core_nw", "pos": [340, 180], "value": 100 },
+        { "id": "core_ne", "pos": [940, 180], "value": 100 },
+        { "id": "core_center", "pos": [640, 360], "value": 250 },
+        { "id": "core_sw", "pos": [340, 540], "value": 100 },
+        { "id": "core_se", "pos": [940, 540], "value": 100 }
+      ],
+      "obstacles": [
+        { "id": "pillar_1", "rect": [460, 240, 80, 80] },
+        { "id": "pillar_2", "rect": [740, 400, 80, 80] }
+      ]
+    }
+  ]
+}

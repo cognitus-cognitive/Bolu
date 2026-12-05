@@ -1,0 +1,37 @@
+#!/usr/bin/env python
+import os
+import subprocess
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+env_axim = env_modules.Clone()
+
+rust_gate_dir = Dir("rust_gate").abspath
+rust_inc_dir = os.path.join(rust_gate_dir, "include")
+rust_lib_path = os.path.join(rust_gate_dir, "target", "release", "libbolu_axim_gate.a")
+if env["platform"] == "windows":
+    rust_lib_path = os.path.join(rust_gate_dir, "target", "release", "bolu_axim_gate.lib")
+
+# Auto-build the Rust AXIM-OS gate staticlib if missing
+if not os.path.exists(rust_lib_path):
+    print("[Bolu/AXIM-OS] Building Rust security gate (libbolu_axim_gate)...")
+    subprocess.check_call(["cargo", "build", "--release"], cwd=rust_gate_dir)
+
+env_axim.Prepend(CPPPATH=[rust_inc_dir])
+# Also expose bolu_axim_gate.h to main/main.cpp so hard startup gating links cleanly
+env.Prepend(CPPPATH=[rust_inc_dir])
+
+# Link compiled stripped Rust gate directly into Bolu editor & export templates
+env.Append(LINKFLAGS=[rust_lib_path])
+if env["platform"] == "macos":
+    env.Append(LINKFLAGS=["-framework", "Security", "-framework", "CoreFoundation"])
+elif env["platform"] == "linuxbsd":
+    env.Append(LIBS=["dl", "pthread", "m"])
+elif env["platform"] == "windows":
+    env.Append(LIBS=["ws2_32", "userenv", "bcrypt", "advapi32"])
+
+module_obj = []
+env_axim.add_source_files(module_obj, "*.cpp")
+env.modules_sources += module_obj

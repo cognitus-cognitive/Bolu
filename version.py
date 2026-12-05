@@ -1,0 +1,9 @@
+short_name = "bolu"
+name = "Bolu Engine (AXIM-OS)"
+major = 0
+minor = 1
+patch = 0
+status = "axim-os"
+module_config = ""
+website = "https://github.com/cognitus-cognitive/Bolu"
+docs = "4.7"
