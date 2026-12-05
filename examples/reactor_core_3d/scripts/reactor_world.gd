@@ -44,6 +44,20 @@ var subtitle_timer := 0.0
 var pipeline_summary := ""
 var npc_memory: AximNPCMemory
 
+var autopilot_enabled := true
+var manual_idle_timer := 0.0
+var auto_fire_cooldown := 1.4
+var robot_wp_idx := 0
+var human_wp_idx := 2
+var patrol_waypoints: Array[Vector3] = [
+	Vector3(-5.8, 0.1, 2.6),
+	Vector3(-1.4, 0.1, -1.6),
+	Vector3(0.0, 0.1, -6.2),
+	Vector3(1.6, 0.1, -1.6),
+	Vector3(5.8, 0.1, 2.4),
+	Vector3(0.0, 0.1, 4.4),
+]
+
 var sfx_hum: AudioStreamPlayer
 var sfx_shot: AudioStreamPlayer
 var sfx_boom: AudioStreamPlayer
@@ -608,11 +622,12 @@ func _build_hud() -> void:
 
 func _refresh_hud() -> void:
 	var active_name := "Commander Elena (Human)" if active_is_human else "Unit-07 (Robot Armor)"
+	var mode_str := "AUTO-PATROL" if autopilot_enabled else "MANUAL"
 	hud_label.text = (
 		"BOLU ENGINE 3D // %s\n" % AximRuntime.get_status_banner()
 		+ "%s\n" % pipeline_summary
-		+ "Active Unit: %s | Score: %d | Drones: %d\n" % [active_name, score, drones.size()]
-		+ "Controls: WASD Move | Space Jump | Click Shoot | [C] Swap Human/Robot | [V] Voice Comms | [Tab] Mouse Look"
+		+ "Active Unit: %s [%s] | Score: %d | Drones: %d\n" % [active_name, mode_str, score, drones.size()]
+		+ "Controls: WASD Move | Space Jump | Click Shoot | [C] Swap Human/Robot | [P] Toggle Auto-Patrol | [V] Voice | [Tab] Mouse Look"
 	)
 
 
@@ -627,7 +642,10 @@ func _input(event: InputEvent) -> void:
 			_play_voice(wav_swap, "Commander Elena: \"Switching active field unit.\"")
 			_refresh_hud()
 		elif event.keycode == KEY_V:
-			_play_voice(wav_welcome, "Commander Elena: \"AXIM-OS fusion core stabilized. Watch the patrol drones!\"")
+			_play_voice(wav_welcome, "Commander Elena: \"AXIM-OS fusion core stabilized. Watch those patrol drones!\"")
+		elif event.keycode == KEY_P:
+			autopilot_enabled = !autopilot_enabled
+			_refresh_hud()
 	if event is InputEventMouseMotion and mouse_captured:
 		yaw -= event.relative.x * 0.003
 		pitch = clampf(pitch - event.relative.y * 0.003, -0.75, 0.45)
@@ -635,11 +653,11 @@ func _input(event: InputEvent) -> void:
 		_fire_plasma_bolt()
 
 
-func _fire_plasma_bolt() -> void:
-	var rig := human_rig if active_is_human else robot_rig
+func _fire_plasma_bolt(shooter_rig: Dictionary = {}, target_pos: Vector3 = Vector3.ZERO) -> void:
+	var rig := shooter_rig if not shooter_rig.is_empty() else (human_rig if active_is_human else robot_rig)
 	var arm: Node3D = rig["right_arm"]
 	var bolt := _add_sphere(self, 0.14, Vector3.ZERO, _make_mat(Color(0.3, 0.96, 1.0), 0.0, 0.1, Color(0.2, 0.94, 1.0), 6.5))
-	var dir := -camera.global_transform.basis.z.normalized()
+	var dir := (target_pos - arm.global_position).normalized() if target_pos != Vector3.ZERO else -camera.global_transform.basis.z.normalized()
 	bolt.global_position = arm.global_position + dir * 0.95
 	bolts.append({"node": bolt, "vel": dir * 30.0, "life": 2.4})
 
@@ -655,14 +673,31 @@ func _animate_character(body: CharacterBody3D, rig: Dictionary, move_vec: Vector
 	var visual: Node3D = rig["visual"]
 	var l_leg: Node3D = rig["left_leg"]
 	var r_leg: Node3D = rig["right_leg"]
+	var r_arm: Node3D = rig["right_arm"]
 	if move_vec.length() > 0.1:
 		visual.rotation.y = lerp_angle(visual.rotation.y, atan2(-move_vec.x, -move_vec.z), delta * 10.0)
-		var swing := sin(time_acc * 11.5) * 0.48
+		var swing := sin(time_acc * 11.5) * 0.55
 		l_leg.rotation.x = swing
 		r_leg.rotation.x = -swing
+		visual.position.y = absf(sin(time_acc * 11.5)) * 0.07
+		r_arm.rotation.x = sin(time_acc * 5.5) * 0.12
 	else:
 		l_leg.rotation.x = lerpf(l_leg.rotation.x, 0.0, delta * 8.0)
 		r_leg.rotation.x = lerpf(r_leg.rotation.x, 0.0, delta * 8.0)
+		visual.position.y = sin(time_acc * 2.8) * 0.025
+
+
+func _step_patrol_velocity(body: CharacterBody3D, wp_idx: int, speed: float) -> Dictionary:
+	var target := patrol_waypoints[wp_idx]
+	var diff := target - body.global_position
+	diff.y = 0.0
+	if diff.length() < 0.85:
+		wp_idx = (wp_idx + 1) % patrol_waypoints.size()
+		target = patrol_waypoints[wp_idx]
+		diff = target - body.global_position
+		diff.y = 0.0
+	var dir := diff.normalized() if diff.length() > 0.05 else Vector3.ZERO
+	return {"vel": dir * speed, "dir": dir, "wp_idx": wp_idx}
 
 
 func _physics_process(delta: float) -> void:
@@ -685,24 +720,46 @@ func _physics_process(delta: float) -> void:
 		if subtitle_timer <= 0.0 and subtitle_label:
 			subtitle_label.text = ""
 
-	# Camera & active character control
-	cam_pivot.rotation = Vector3(pitch, yaw, 0)
+	# Camera & active character control (manual WASD takes over immediately; auto-patrol runs when idle)
 	var in_dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): in_dir.y -= 1
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): in_dir.y += 1
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): in_dir.x -= 1
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): in_dir.x += 1
 
-	var cam_basis := Basis(Vector3.UP, yaw)
-	var move_vec := (cam_basis * Vector3(in_dir.x, 0, in_dir.y)).normalized()
+	var has_manual_input := in_dir.length() > 0.0 or Input.is_key_pressed(KEY_SPACE)
+	if has_manual_input:
+		manual_idle_timer = 0.0
+	else:
+		manual_idle_timer += delta
+
+	var use_auto_for_active := autopilot_enabled and (manual_idle_timer > 1.5 or time_acc < 1.5)
+	if use_auto_for_active and not mouse_captured:
+		yaw = -0.15 + sin(time_acc * 0.35) * 0.28
+	cam_pivot.rotation = Vector3(pitch, yaw, 0)
 
 	var active_body := human_body if active_is_human else robot_body
 	var active_rig := human_rig if active_is_human else robot_rig
 	var companion_body := robot_body if active_is_human else human_body
 	var companion_rig := robot_rig if active_is_human else human_rig
 
-	active_body.velocity.x = move_vec.x * MOVE_SPEED
-	active_body.velocity.z = move_vec.z * MOVE_SPEED
+	var move_vec := Vector3.ZERO
+	if use_auto_for_active:
+		var wp_i := human_wp_idx if active_is_human else robot_wp_idx
+		var step := _step_patrol_velocity(active_body, wp_i, 4.4)
+		if active_is_human:
+			human_wp_idx = step["wp_idx"]
+		else:
+			robot_wp_idx = step["wp_idx"]
+		active_body.velocity.x = step["vel"].x
+		active_body.velocity.z = step["vel"].z
+		move_vec = step["dir"]
+	else:
+		var cam_basis := Basis(Vector3.UP, yaw)
+		move_vec = (cam_basis * Vector3(in_dir.x, 0, in_dir.y)).normalized()
+		active_body.velocity.x = move_vec.x * MOVE_SPEED
+		active_body.velocity.z = move_vec.z * MOVE_SPEED
+
 	if not active_body.is_on_floor():
 		active_body.velocity.y -= GRAVITY * delta
 	elif Input.is_key_pressed(KEY_SPACE):
@@ -710,18 +767,28 @@ func _physics_process(delta: float) -> void:
 	active_body.move_and_slide()
 	_animate_character(active_body, active_rig, move_vec, delta)
 
-	# Companion follows softly at a comfortable tactical offset
-	var to_active := active_body.global_position - companion_body.global_position
-	to_active.y = 0
-	var comp_move := Vector3.ZERO
-	if to_active.length() > 3.2:
-		comp_move = to_active.normalized()
-	companion_body.velocity.x = comp_move.x * 4.8
-	companion_body.velocity.z = comp_move.z * 4.8
+	# Companion actively patrols its own tactical route on the catwalk & bridge
+	var comp_wp_i := robot_wp_idx if active_is_human else human_wp_idx
+	var comp_step := _step_patrol_velocity(companion_body, comp_wp_i, 4.1)
+	if active_is_human:
+		robot_wp_idx = comp_step["wp_idx"]
+	else:
+		human_wp_idx = comp_step["wp_idx"]
+	companion_body.velocity.x = comp_step["vel"].x
+	companion_body.velocity.z = comp_step["vel"].z
 	if not companion_body.is_on_floor():
 		companion_body.velocity.y -= GRAVITY * delta
 	companion_body.move_and_slide()
-	_animate_character(companion_body, companion_rig, comp_move, delta)
+	_animate_character(companion_body, companion_rig, comp_step["dir"], delta)
+
+	# Autonomous combat engagement against orbiting drones during patrol
+	if autopilot_enabled and not drones.is_empty():
+		auto_fire_cooldown -= delta
+		if auto_fire_cooldown <= 0.0:
+			auto_fire_cooldown = randf_range(1.3, 2.2)
+			var target_drone: Node3D = drones[0]["node"]
+			var shooter := active_rig if (randi() % 2 == 0) else companion_rig
+			_fire_plasma_bolt(shooter, target_drone.global_position)
 
 	# Animate swirling reactor & coolant sparks
 	for sp in ambient_sparks:
