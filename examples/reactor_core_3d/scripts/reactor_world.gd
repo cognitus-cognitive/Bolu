@@ -34,6 +34,8 @@ var burst_particles: Array[Dictionary] = []
 
 var score := 0
 var time_acc := 0.0
+var frame_counter := 0
+var capture_preview_path := ""
 var yaw := -0.15
 var pitch := -0.16
 var mouse_captured := false
@@ -101,6 +103,7 @@ func _ready() -> void:
 	_build_hud()
 
 	_play_voice(wav_welcome, "Commander Elena: \"AXIM-OS fusion core stabilized. Watch the patrol drones!\"")
+	capture_preview_path = OS.get_environment("BOLU_CAPTURE_PREVIEW")
 
 
 func _make_mat(albedo: Color, metallic := 0.5, roughness := 0.4, emission := Color.BLACK, emission_energy := 0.0) -> StandardMaterial3D:
@@ -854,3 +857,11 @@ func _physics_process(delta: float) -> void:
 	if drones.is_empty():
 		_spawn_drones()
 		_refresh_hud()
+
+	if not capture_preview_path.is_empty():
+		frame_counter += 1
+		if frame_counter == 45:
+			var img := get_viewport().get_texture().get_image()
+			if img:
+				img.save_png(capture_preview_path)
+			get_tree().quit()

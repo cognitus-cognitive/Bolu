@@ -14,7 +14,17 @@
 
 ---
 
-## Live Mini-Game Showcase: *AXIM Sentinel: Memory Arena*
+## Live 3D Sample: *Reactor Core 3D* (Dual Human + Robot, PBR, Neural Voice)
+
+![Reactor Core 3D — Live Bolu Engine 3D PBR Capture on Apple M3](docs/assets/reactor_core_3d_preview.png)
+
+*Live native framebuffer capture from **Bolu Engine (AXIM-OS Exclusive)** running on Apple M3 (zero CUDA): articulated white/chrome **Unit-07 Robot** and playable **Human Commander Elena** (press `C` to swap live, neural `en-US-AriaNeural` voice callouts), pulsing golden fusion core with counter-rotating containment rings, cyan coolant tower, swirling sparks, `ReflectionProbe`, and live `AximAssetPipeline` verification of Aseprite & Houdini/glTF assets.*
+
+See [examples/reactor_core_3d/README.md](examples/reactor_core_3d/README.md) to play or open in the Bolu 3D Editor.
+
+---
+
+## Live 2D Sample: *AXIM Sentinel: Memory Arena*
 
 ![AXIM Sentinel: Memory Arena — Live AXIM-OS Apple M3 GPU Render & Simulation](docs/assets/bolu_axim_showcase_preview.png)
 
