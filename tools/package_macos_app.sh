@@ -25,6 +25,10 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS"
 cp "${BINARY}" "${APP_BUNDLE}/Contents/MacOS/Bolu"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/Bolu"
 
+# Bundle Bolu MCP server & BYOM agent inside Bolu.app so AI rendering works 100% standalone
+rm -rf "${APP_BUNDLE}/Contents/Resources/bolu_mcp"
+cp -R "${REPO_ROOT}/tools/bolu_mcp" "${APP_BUNDLE}/Contents/Resources/bolu_mcp"
+
 # Remove legacy Godot icon asset catalog so macOS uses Bolu.icns cleanly
 rm -f "${APP_BUNDLE}/Contents/Resources/Assets.car"
 rm -f "${APP_BUNDLE}/Contents/Resources/GodotLG.icns"
@@ -45,12 +49,15 @@ hdiutil create \
 rm -rf "${DMG_STAGING}"
 
 if [[ "${INSTALL_APP}" == "1" ]]; then
-  echo "[4/4] Installing Bolu.app to /Applications/Bolu.app..."
+  echo "[4/4] Installing Bolu.app to /Applications/Bolu.app and refreshing desktop icon..."
   rm -rf "/Applications/Bolu.app"
   cp -R "${APP_BUNDLE}" "/Applications/Bolu.app"
-  # Touch so LaunchServices picks up the new Bolu icon immediately
   touch "/Applications/Bolu.app"
-  echo "Installed: /Applications/Bolu.app"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/Bolu.app" || true
+  # Create/refresh Desktop Finder alias to /Applications/Bolu.app so the Bólú desktop brand icon is visible immediately
+  rm -f "${HOME}/Desktop/Bolu" "${HOME}/Desktop/Bolu.app" 2>/dev/null || true
+  osascript -e 'tell application "Finder" to make alias file to POSIX file "/Applications/Bolu.app" at desktop' >/dev/null 2>&1 || ln -sf "/Applications/Bolu.app" "${HOME}/Desktop/Bolu.app"
+  echo "Installed: /Applications/Bolu.app (+ Desktop alias)"
 fi
 
 echo "Done! Standalone app: ${APP_BUNDLE}"

@@ -3,6 +3,10 @@
 #include "axim_asset_pipeline.h"
 #include "axim_npc_memory.h"
 #include "axim_runtime.h"
+#ifdef TOOLS_ENABLED
+#include "bolu_mcp_editor_plugin.h"
+#include "editor/plugins/editor_plugin.h"
+#endif
 
 #include "core/config/engine.h"
 #include "core/object/class_db.h"
@@ -20,6 +24,11 @@ void initialize_axim_os_module(ModuleInitializationLevel p_level) {
 		Engine::get_singleton()->add_singleton(Engine::Singleton("AximRuntime", AximRuntime::get_singleton()));
 		Engine::get_singleton()->add_singleton(Engine::Singleton("AximAssetPipeline", AximAssetPipeline::get_singleton()));
 	}
+#ifdef TOOLS_ENABLED
+	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		EditorPlugins::add_by_type<BoluMCPEditorPlugin>();
+	}
+#endif
 }
 
 void uninitialize_axim_os_module(ModuleInitializationLevel p_level) {

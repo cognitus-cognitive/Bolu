@@ -43,6 +43,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/Bolu-Windows | Out-Null
           $exe = Get-ChildItem bin/bolu.windows.editor.*.exe | Select-Object -First 1
           Copy-Item $exe.FullName "dist/Bolu-Windows/Bolu.exe"
+          Copy-Item -Recurse "tools/bolu_mcp" "dist/Bolu-Windows/bolu_mcp"
+          Copy-Item "platform/windows/godot.ico" "dist/Bolu-Windows/bolu.ico"
           Copy-Item README.md "dist/Bolu-Windows/README.md"
           Copy-Item LICENSE.txt "dist/Bolu-Windows/LICENSE.txt"
           Compress-Archive -Path dist/Bolu-Windows/* -DestinationPath "dist/Bolu-${{ github.event.inputs.version || '0.1.0' }}-windows-x86_64.zip" -Force
@@ -122,6 +124,7 @@ jobs:
           mkdir -p dist/bolu-linux
           cp bin/bolu.linuxbsd.editor.* dist/bolu-linux/bolu
           chmod +x dist/bolu-linux/bolu
+          cp -R tools/bolu_mcp dist/bolu-linux/bolu_mcp
           cp docs/assets/bolu_icon.png dist/bolu-linux/bolu.png
           cat > dist/bolu-linux/bolu.desktop << 'EOF'
           [Desktop Entry]

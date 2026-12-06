@@ -151,15 +151,16 @@ def main():
     make_splash(source).save(REPO_ROOT / "main" / "splash.png")
     print("Saved main/splash.png")
 
-    # 3. platform/windows/godot.ico
-    win_ico = REPO_ROOT / "platform" / "windows" / "godot.ico"
-    if win_ico.parent.exists():
-        icon_1024.save(
-            win_ico,
-            format="ICO",
-            sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-        )
-        print(f"Saved {win_ico}")
+    # 3. platform/windows/godot.ico & godot_console.ico
+    for ico_name in ("godot.ico", "godot_console.ico"):
+        win_ico = REPO_ROOT / "platform" / "windows" / ico_name
+        if win_ico.parent.exists():
+            icon_1024.save(
+                win_ico,
+                format="ICO",
+                sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+            )
+            print(f"Saved {win_ico}")
 
     # 4. macOS Bolu.icns
     if sys.platform == "darwin" and shutil.which("iconutil"):

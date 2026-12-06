@@ -12,8 +12,6 @@
 	<string>Bolu Engine</string>
 	<key>CFBundleIconFile</key>
 	<string>Bolu.icns</string>
-	<key>CFBundleIconName</key>
-	<string>Bolu</string>
 	<key>CFBundleIdentifier</key>
 	<string>ai.cognitus.bolu</string>
 	<key>CFBundleInfoDictionaryVersion</key>
