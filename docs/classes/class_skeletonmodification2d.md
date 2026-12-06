@@ -1,0 +1,82 @@
+# SkeletonModification2D
+
+> **Bólú Engine (AXIM-OS) Class Reference** — [All Classes](README.md) | [Bólú Docs](../ARCHITECTURE.md)
+
+**Inherits:** [Resource](class_resource.md)
+
+**Base class for resources that operate on [Bone2D](class_bone2d.md)s in a [Skeleton2D](class_skeleton2d.md).**
+
+## Description
+
+This resource provides an interface that can be expanded so code that operates on [Bone2D](class_bone2d.md) nodes in a [Skeleton2D](class_skeleton2d.md) can be mixed and matched together to create complex interactions.
+		This is used to provide Bolu with a flexible and powerful Inverse Kinematics solution that can be adapted for many different uses.
+
+## Properties
+
+| Type | Property | Default |
+| :--- | :--- | :--- |
+| [bool](class_bool.md) | `enabled` | `true` |
+| [int](class_int.md) | `execution_mode` | `0` |
+
+## Methods
+
+| Return | Signature |
+| :--- | :--- |
+| `void` | `_draw_editor_gizmo() virtual` |
+| `void` | `_execute(delta: float) virtual` |
+| `void` | `_setup_modification(modification_stack: SkeletonModificationStack2D) virtual` |
+| [float](class_float.md) | `clamp_angle(angle: float, min: float, max: float, invert: bool)` |
+| [bool](class_bool.md) | `get_editor_draw_gizmo() const` |
+| [bool](class_bool.md) | `get_is_setup() const` |
+| [SkeletonModificationStack2D](class_skeletonmodificationstack2d.md) | `get_modification_stack()` |
+| `void` | `set_editor_draw_gizmo(draw_gizmo: bool)` |
+| `void` | `set_is_setup(is_setup: bool)` |
+
+## Property Descriptions
+
+### `enabled` (`bool`)
+
+If `true`, the modification's `_execute` function will be called by the [SkeletonModificationStack2D](class_skeletonmodificationstack2d.md).
+
+### `execution_mode` (`int`)
+
+The execution mode for the modification. This tells the modification stack when to execute the modification. Some modifications have settings that are only available in certain execution modes.
+
+## Method Descriptions
+
+### `_draw_editor_gizmo() virtual`
+
+Used for drawing **editor-only** modification gizmos. This function will only be called in the Bolu editor and can be overridden to draw custom gizmos.
+				**Note:** You will need to use the Skeleton2D from `SkeletonModificationStack2D.get_skeleton` and it's draw functions, as the [SkeletonModification2D](class_skeletonmodification2d.md) resource cannot draw on its own.
+
+### `_execute(delta: float) virtual`
+
+Executes the given modification. This is where the modification performs whatever function it is designed to do.
+
+### `_setup_modification(modification_stack: SkeletonModificationStack2D) virtual`
+
+Called when the modification is setup. This is where the modification performs initialization.
+
+### `clamp_angle(angle: float, min: float, max: float, invert: bool)`
+
+Takes an angle and clamps it so it is within the passed-in `min` and `max` range. `invert` will inversely clamp the angle, clamping it to the range outside of the given bounds.
+
+### `get_editor_draw_gizmo() const`
+
+Returns whether this modification will call `_draw_editor_gizmo` in the Bolu editor to draw modification-specific gizmos.
+
+### `get_is_setup() const`
+
+Returns whether this modification has been successfully setup or not.
+
+### `get_modification_stack()`
+
+Returns the [SkeletonModificationStack2D](class_skeletonmodificationstack2d.md) that this modification is bound to. Through the modification stack, you can access the Skeleton2D the modification is operating on.
+
+### `set_editor_draw_gizmo(draw_gizmo: bool)`
+
+Sets whether this modification will call `_draw_editor_gizmo` in the Bolu editor to draw modification-specific gizmos.
+
+### `set_is_setup(is_setup: bool)`
+
+Manually allows you to set the setup state of the modification. This function should only rarely be used, as the [SkeletonModificationStack2D](class_skeletonmodificationstack2d.md) the modification is bound to should handle setting the modification up.

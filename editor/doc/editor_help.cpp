@@ -76,7 +76,7 @@
 
 #include "modules/regex/regex.h"
 
-#define CONTRIBUTE_URL "https://contributing.godotengine.org/en/latest/documentation/class_reference.html"
+#define CONTRIBUTE_URL "https://github.com/cognitus-cognitive/Bolu/tree/main/docs"
 
 #ifdef MODULE_MONO_ENABLED
 // Sync with the types mentioned in https://docs.godotengine.org/en/stable/tutorials/scripting/c_sharp/c_sharp_differences.html
@@ -1128,7 +1128,7 @@ void EditorHelp::_update_doc() {
 	if (classes_with_csharp_differences.has(cd.name)) {
 		class_desc->add_newline();
 
-		const String &csharp_differences_url = vformat("%s/tutorials/scripting/c_sharp/c_sharp_differences.html", GODOT_VERSION_DOCS_URL);
+		const String &csharp_differences_url = "https://github.com/cognitus-cognitive/Bolu/tree/main/docs";
 
 		_push_normal_font();
 		class_desc->push_color(theme_cache.text_color);
@@ -4264,7 +4264,7 @@ void EditorHelpBit::_go_to_url(const String &p_what) {
 		section = vformat("#%s", clss);
 	}
 
-	String doc_url = clss.is_empty() ? String(GODOT_VERSION_DOCS_URL "/") : vformat(GODOT_VERSION_DOCS_URL "/classes/class_%s.html%s", clss, section);
+	String doc_url = clss.is_empty() ? String("https://github.com/cognitus-cognitive/Bolu/tree/main/docs/classes") : vformat(GODOT_VERSION_DOCS_URL "/classes/class_%s.md", clss);
 	OS::get_singleton()->shell_open(doc_url);
 }
 

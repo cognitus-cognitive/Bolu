@@ -1,0 +1,69 @@
+# AnimationNodeAnimation
+
+> **Bólú Engine (AXIM-OS) Class Reference** — [All Classes](README.md) | [Bólú Docs](../ARCHITECTURE.md)
+
+**Inherits:** [AnimationRootNode](class_animationrootnode.md)
+
+**An input animation for an [AnimationNodeBlendTree](class_animationnodeblendtree.md).**
+
+## Description
+
+A resource to add to an [AnimationNodeBlendTree](class_animationnodeblendtree.md). Only has one output port using the `animation` property. Used as an input for [AnimationNode](class_animationnode.md)s that blend animations together.
+
+## Properties
+
+| Type | Property | Default |
+| :--- | :--- | :--- |
+| [bool](class_bool.md) | `advance_on_start` | `false` |
+| [StringName](class_stringname.md) | `animation` | `&""` |
+| [int](class_int.md) | `loop_mode` | `—` |
+| [int](class_int.md) | `play_mode` | `0` |
+| [float](class_float.md) | `start_offset` | `—` |
+| [bool](class_bool.md) | `stretch_time_scale` | `—` |
+| [float](class_float.md) | `timeline_length` | `—` |
+| [bool](class_bool.md) | `use_custom_timeline` | `false` |
+
+## Enumerations & Constants
+
+- [PlayMode] `PLAY_MODE_FORWARD = 0` — Plays animation in forward direction.
+- [PlayMode] `PLAY_MODE_BACKWARD = 1` — Plays animation in backward direction.
+
+## Property Descriptions
+
+### `advance_on_start` (`bool`)
+
+If `true`, on receiving a request to play an animation from the start, the first frame is not drawn, but only processed, and playback starts from the next frame.
+			See also the notes of `AnimationPlayer.play`.
+
+### `animation` (`StringName`)
+
+Animation to use as an output. It is one of the animations provided by `AnimationTree.anim_player`.
+
+### `loop_mode` (`int`)
+
+If `use_custom_timeline` is `true`, override the loop settings of the original [Animation](class_animation.md) resource with the value.
+			**Note:** If the `Animation.loop_mode` isn't set to looping, the `Animation.track_set_interpolation_loop_wrap` option will not be respected. If you cannot get the expected behavior, consider duplicating the [Animation](class_animation.md) resource and changing the loop settings.
+
+### `play_mode` (`int`)
+
+Determines the playback direction of the animation.
+
+### `start_offset` (`float`)
+
+If `use_custom_timeline` is `true`, offset the start position of the animation.
+			This is useful for adjusting which foot steps first in 3D walking animations.
+
+### `stretch_time_scale` (`bool`)
+
+If `true`, scales the time so that the length specified in `timeline_length` is one cycle.
+			This is useful for matching the periods of walking and running animations.
+			If `false`, the original animation length is respected. If you set the loop to `loop_mode`, the animation will loop in `timeline_length`.
+
+### `timeline_length` (`float`)
+
+The length of the custom timeline.
+			If `stretch_time_scale` is `true`, scales the animation to this length.
+
+### `use_custom_timeline` (`bool`)
+
+If `true`, [AnimationNode](class_animationnode.md) provides an animation based on the [Animation](class_animation.md) resource with some parameters adjusted.

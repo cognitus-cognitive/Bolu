@@ -1160,7 +1160,7 @@ ProjectDialog::ProjectDialog() {
 	rvb->add_child(rs_button);
 	LinkButton *ri_link = memnew(LinkButton);
 	ri_link->set_text(TTRC("More information"));
-	ri_link->set_uri(GODOT_VERSION_DOCS_URL "/tutorials/rendering/renderers.html");
+	ri_link->set_uri("https://github.com/cognitus-cognitive/Bolu/blob/main/docs/ARCHITECTURE.md");
 	ri_link->set_h_size_flags(Control::SIZE_SHRINK_CENTER);
 	rvb->add_child(ri_link);
 #if defined(GLES3_ENABLED)

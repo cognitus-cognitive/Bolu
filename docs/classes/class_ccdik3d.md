@@ -1,0 +1,13 @@
+# CCDIK3D
+
+> **Bólú Engine (AXIM-OS) Class Reference** — [All Classes](README.md) | [Bólú Docs](../ARCHITECTURE.md)
+
+**Inherits:** [IterateIK3D](class_iterateik3d.md)
+
+**Rotation based cyclic coordinate descent inverse kinematics solver.**
+
+## Description
+
+[CCDIK3D](class_ccdik3d.md) is rotation based IK, enabling fast and effective tracking even with large joint rotations. It's especially suitable for chains with limitations, providing smoother and more stable target tracking compared to [FABRIK3D](class_fabrik3d.md).
+		The resulting twist around the forward vector will always be kept from the previous pose.
+		**Note:** When the target is close to the root, it can cause unnatural movement, including joint flips and oscillations.

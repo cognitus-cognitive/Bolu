@@ -1,0 +1,55 @@
+# PhysicsTestMotionParameters2D
+
+> **Bólú Engine (AXIM-OS) Class Reference** — [All Classes](README.md) | [Bólú Docs](../ARCHITECTURE.md)
+
+**Inherits:** [RefCounted](class_refcounted.md)
+
+**Provides parameters for `PhysicsServer2D.body_test_motion`.**
+
+## Description
+
+By changing various properties of this object, such as the motion, you can configure the parameters for `PhysicsServer2D.body_test_motion`.
+
+## Properties
+
+| Type | Property | Default |
+| :--- | :--- | :--- |
+| [bool](class_bool.md) | `collide_separation_ray` | `false` |
+| `RID[]` | `exclude_bodies` | `[]` |
+| `int[]` | `exclude_objects` | `[]` |
+| [Transform2D](class_transform2d.md) | `from` | `Transform2D(1, 0, 0, 1, 0, 0)` |
+| [float](class_float.md) | `margin` | `0.08` |
+| [Vector2](class_vector2.md) | `motion` | `Vector2(0, 0)` |
+| [bool](class_bool.md) | `recovery_as_collision` | `false` |
+
+## Property Descriptions
+
+### `collide_separation_ray` (`bool`)
+
+If set to `true`, shapes of type `PhysicsServer2D.SHAPE_SEPARATION_RAY` are used to detect collisions and can stop the motion. Can be useful when snapping to the ground.
+			If set to `false`, shapes of type `PhysicsServer2D.SHAPE_SEPARATION_RAY` are only used for separation when overlapping with other bodies. That's the main use for separation ray shapes.
+
+### `exclude_bodies` (`RID[]`)
+
+Optional array of body [RID](class_rid.md) to exclude from collision. Use `CollisionObject2D.get_rid` to get the [RID](class_rid.md) associated with a [CollisionObject2D](class_collisionobject2d.md)-derived node.
+
+### `exclude_objects` (`int[]`)
+
+Optional array of object unique instance ID to exclude from collision. See `Object.get_instance_id`.
+
+### `from` (`Transform2D`)
+
+Transform in global space where the motion should start. Usually set to `Node2D.global_transform` for the current body's transform.
+
+### `margin` (`float`)
+
+Increases the size of the shapes involved in the collision detection.
+
+### `motion` (`Vector2`)
+
+Motion vector to define the length and direction of the motion to test.
+
+### `recovery_as_collision` (`bool`)
+
+If set to `true`, any depenetration from the recovery phase is reported as a collision; this is used e.g. by [CharacterBody2D](class_characterbody2d.md) for improving floor detection during floor snapping.
+			If set to `false`, only collisions resulting from the motion are reported, which is generally the desired behavior.

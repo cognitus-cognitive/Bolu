@@ -1182,7 +1182,7 @@ void ProjectManager::_full_convert_button_pressed() {
 }
 
 void ProjectManager::_migration_guide_button_pressed() {
-	const String url = vformat("%s/tutorials/migrating/index.html", GODOT_VERSION_DOCS_URL);
+	const String url = "https://github.com/cognitus-cognitive/Bolu/tree/main/docs";
 	OS::get_singleton()->shell_open(url);
 }
 
@@ -1320,7 +1320,7 @@ void ProjectManager::_titlebar_resized() {
 }
 
 void ProjectManager::_open_donate_page() {
-	OS::get_singleton()->shell_open("https://fund.godotengine.org/?ref=project_manager");
+	OS::get_singleton()->shell_open("https://github.com/cognitus-cognitive/Bolu");
 }
 
 // Object methods.
