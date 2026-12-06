@@ -1,156 +1,91 @@
 #!/usr/bin/env python3
-"""Generate Bolu Engine brand assets: app_icon.png, splash.png, Bolu.icns, and Windows .ico."""
+"""Generate Bolu Engine brand assets from docs/assets/bolu_logo_source.jpg."""
 
-import math
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+SOURCE_LOGO = REPO_ROOT / "docs" / "assets" / "bolu_logo_source.jpg"
+
+BG_CREAM = (243, 239, 228)
+GOLD = (189, 139, 80)
+CHARCOAL = (58, 62, 63)
 
 
-def lerp(a: float, b: float, t: float) -> float:
-    return a + (b - a) * t
+def extract_foreground_rgba(crop_rgb: Image.Image, target_color=None) -> Image.Image:
+    """Convert cream-background crop to clean RGBA with smooth anti-aliased alpha."""
+    w, h = crop_rgb.size
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    src_px = crop_rgb.load()
+    dst_px = out.load()
+
+    br, bg_g, bb = BG_CREAM
+    for y in range(h):
+        for x in range(w):
+            r, g, b = src_px[x, y]
+            # Color distance from cream background
+            dist = ((r - br) ** 2 + (g - bg_g) ** 2 + (b - bb) ** 2) ** 0.5
+            # Smooth ramp: <= 14 is transparent bg, >= 75 is fully opaque
+            if dist <= 14.0:
+                alpha = 0
+            elif dist >= 75.0:
+                alpha = 255
+            else:
+                alpha = int(round((dist - 14.0) / (75.0 - 14.0) * 255.0))
+
+            if alpha == 0:
+                dst_px[x, y] = (0, 0, 0, 0)
+            elif target_color is not None:
+                dst_px[x, y] = (target_color[0], target_color[1], target_color[2], alpha)
+            else:
+                dst_px[x, y] = (r, g, b, alpha)
+    return out
 
 
-def lerp_color(c1, c2, t: float):
-    return tuple(int(round(lerp(a, b, t))) for a, b in zip(c1, c2))
+def make_bolu_icon(source: Image.Image, size: int = 1024) -> Image.Image:
+    """Create a 1024x1024 macOS/Windows/Linux app icon using the authentic Bólú emblem."""
+    # Crop just the gold geometric emblem with small padding
+    emblem_crop = source.crop((102, 18, 356, 254))
+    emblem_rgba = extract_foreground_rgba(emblem_crop, target_color=GOLD)
 
-
-def draw_gradient_polygon(size: int, points, c1, c2, width: int = 0, fill_interior=None):
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    if fill_interior is not None:
-        d = ImageDraw.Draw(img)
-        d.polygon(points, fill=fill_interior)
-    if width > 0:
-        mask = Image.new("L", (size, size), 0)
-        dm = ImageDraw.Draw(mask)
-        dm.polygon(points, outline=255, width=width)
-        grad = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        px = grad.load()
-        for y in range(size):
-            for x in range(size):
-                t = (x + y) / (2.0 * size)
-                r, g, b = lerp_color(c1, c2, t)
-                px[x, y] = (r, g, b, 255)
-        img.paste(grad, (0, 0), mask)
-    return img
+    pad = int(size * 0.08)
+    radius = int(size * 0.22)
 
+    # Warm cream squircle matching the official Bólú logo card
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([pad, pad, size - pad, size - pad], radius=radius, fill=255)
+    bg_layer = Image.new("RGBA", (size, size), (*BG_CREAM, 255))
+    img.paste(bg_layer, (0, 0), mask)
 
-def make_bolu_icon(size: int = 1024) -> Image.Image:
-    # Supersample 2x for crisp edges
-    ss = size
-    img = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    # macOS-style rounded squircle background
-    pad = int(ss * 0.08)
-    radius = int(ss * 0.22)
-    bg = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
-    bg_px = bg.load()
-    c_top = (11, 16, 32)
-    c_bot = (18, 28, 52)
-    for y in range(ss):
-        t = y / float(ss)
-        r, g, b = lerp_color(c_top, c_bot, t)
-        for x in range(ss):
-            bg_px[x, y] = (r, g, b, 255)
-
-    mask = Image.new("L", (ss, ss), 0)
-    md = ImageDraw.Draw(mask)
-    md.rounded_rectangle([pad, pad, ss - pad, ss - pad], radius=radius, fill=255)
-    img.paste(bg, (0, 0), mask)
-
-    # Subtle outer border on squircle
-    border = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(border)
-    bd.rounded_rectangle(
-        [pad, pad, ss - pad, ss - pad],
+    # Subtle refined gold border around squircle
+    border = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(border).rounded_rectangle(
+        [pad, pad, size - pad, size - pad],
         radius=radius,
-        outline=(38, 242, 184, 90),
-        width=max(2, ss // 128),
+        outline=(*GOLD, 110),
+        width=max(3, size // 96),
     )
     img = Image.alpha_composite(img, border)
 
-    # Soft cyan radial glow behind hexagon
-    glow = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    cx, cy = ss // 2, ss // 2
-    r_glow = int(ss * 0.30)
-    gd.ellipse([cx - r_glow, cy - r_glow, cx + r_glow, cy + r_glow], fill=(38, 242, 184, 70))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=ss * 0.09))
-    img = Image.alpha_composite(img, glow)
+    # Scale emblem cleanly to fit centered in squircle (~62% of icon width)
+    target_w = int(size * 0.62)
+    aspect = emblem_rgba.height / float(emblem_rgba.width)
+    target_h = int(round(target_w * aspect))
+    emblem_scaled = emblem_rgba.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-    # Outer Hexagon
-    hex_r = ss * 0.34
-    hex_pts = []
-    for i in range(6):
-        ang = math.radians(60 * i - 90)
-        hex_pts.append((cx + hex_r * math.cos(ang), cy + hex_r * math.sin(ang)))
-
-    hex_layer = draw_gradient_polygon(
-        ss,
-        hex_pts,
-        (38, 242, 184),
-        (60, 165, 255),
-        width=max(4, int(ss * 0.042)),
-        fill_interior=(11, 16, 32, 235),
-    )
-    img = Image.alpha_composite(img, hex_layer)
-
-    # Geometric Bold "B" glyph inside hexagon
-    b_mask = Image.new("L", (ss, ss), 0)
-    bdraw = ImageDraw.Draw(b_mask)
-    left = int(ss * 0.36)
-    top = int(ss * 0.31)
-    bottom = int(ss * 0.69)
-    mid_y = ss // 2
-    stem_w = int(ss * 0.085)
-    # Vertical stem
-    bdraw.rectangle([left, top, left + stem_w, bottom], fill=255)
-    # Upper bowl
-    bdraw.rounded_rectangle(
-        [left, top, int(ss * 0.63), mid_y + int(ss * 0.03)],
-        radius=int(ss * 0.09),
-        fill=255,
-    )
-    # Lower bowl
-    bdraw.rounded_rectangle(
-        [left, mid_y - int(ss * 0.03), int(ss * 0.65), bottom],
-        radius=int(ss * 0.10),
-        fill=255,
-    )
-    # Cutouts for bowls
-    cut_l = left + stem_w
-    bdraw.rounded_rectangle(
-        [cut_l, top + int(ss * 0.055), int(ss * 0.56), mid_y - int(ss * 0.025)],
-        radius=int(ss * 0.045),
-        fill=0,
-    )
-    bdraw.rounded_rectangle(
-        [cut_l, mid_y + int(ss * 0.028), int(ss * 0.575), bottom - int(ss * 0.055)],
-        radius=int(ss * 0.05),
-        fill=0,
-    )
-
-    grad = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
-    gpx = grad.load()
-    for y in range(ss):
-        for x in range(ss):
-            t = (x + y) / (2.0 * ss)
-            r, g, b = lerp_color((38, 242, 184), (60, 165, 255), t)
-            gpx[x, y] = (r, g, b, 255)
-    b_layer = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
-    b_layer.paste(grad, (0, 0), b_mask)
-    img = Image.alpha_composite(img, b_layer)
+    ox = (size - target_w) // 2
+    oy = (size - target_h) // 2
+    img.alpha_composite(emblem_scaled, (ox, oy))
     return img
 
 
-def load_font(size: int, bold: bool = True):
+def load_font(size: int, bold: bool = False):
     candidates = [
         "/System/Library/Fonts/SFNS.ttf",
         "/System/Library/Fonts/HelveticaNeue.ttc",
@@ -165,72 +100,58 @@ def load_font(size: int, bold: bool = True):
     return ImageFont.load_default()
 
 
-def make_splash(icon_img: Image.Image) -> Image.Image:
+def make_splash(source: Image.Image) -> Image.Image:
+    """Create an 800x600 boot splash screen featuring the authentic Bólú logo."""
     w, h = 800, 600
-    img = Image.new("RGBA", (w, h), (11, 16, 32, 255))
-    px = img.load()
-    for y in range(h):
-        t = y / float(h)
-        r, g, b = lerp_color((10, 14, 28), (16, 24, 44), t)
-        for x in range(w):
-            px[x, y] = (r, g, b, 255)
+    img = Image.new("RGBA", (w, h), (*BG_CREAM, 255))
 
-    # Subtle grid lines
-    grid = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(grid)
-    for gx in range(0, w, 40):
-        gd.line([(gx, 0), (gx, h)], fill=(38, 242, 184, 14), width=1)
-    for gy in range(0, h, 40):
-        gd.line([(0, gy), (w, gy)], fill=(60, 165, 255, 14), width=1)
-    img = Image.alpha_composite(img, grid)
-
-    # Place resized Bolu icon centered upper-middle
-    icon_small = icon_img.resize((220, 220), Image.Resampling.LANCZOS)
-    img.alpha_composite(icon_small, ((w - 220) // 2, 110))
+    # Resize the full Bólú logo cleanly and center it
+    logo_h = 390
+    logo_w = int(round(source.width * (logo_h / float(source.height))))
+    logo_resized = source.resize((logo_w, logo_h), Image.Resampling.LANCZOS).convert("RGBA")
+    img.alpha_composite(logo_resized, ((w - logo_w) // 2, 55))
 
     draw = ImageDraw.Draw(img)
-    title_font = load_font(54, bold=True)
-    sub_font = load_font(19, bold=False)
-    badge_font = load_font(15, bold=True)
 
-    title = "BOLU ENGINE"
-    tb = draw.textbbox((0, 0), title, font=title_font)
-    tw = tb[2] - tb[0]
-    draw.text(((w - tw) // 2, 355), title, fill=(245, 250, 255, 255), font=title_font)
-
-    # Accent bar
-    bar_w = 240
+    # Subtle gold accent bar below wordmark
+    bar_w = 220
     bar_x = (w - bar_w) // 2
-    draw.rounded_rectangle([bar_x, 428, bar_x + bar_w, 433], radius=3, fill=(38, 242, 184, 255))
+    draw.rounded_rectangle([bar_x, 468, bar_x + bar_w, 472], radius=2, fill=(*GOLD, 255))
+
+    sub_font = load_font(17, bold=False)
+    badge_font = load_font(13, bold=True)
 
     sub = "2D & 3D VISUAL CREATION STUDIO  •  AXIM-OS EXCLUSIVE"
     sb = draw.textbbox((0, 0), sub, font=sub_font)
     sw = sb[2] - sb[0]
-    draw.text(((w - sw) // 2, 452), sub, fill=(160, 210, 230, 255), font=sub_font)
+    draw.text(((w - sw) // 2, 492), sub, fill=(*CHARCOAL, 235), font=sub_font)
 
     badge = "v0.1.0  |  ZERO CUDA  |  VULKAN • METAL • DX12"
     bb = draw.textbbox((0, 0), badge, font=badge_font)
     bw = bb[2] - bb[0]
-    draw.text(((w - bw) // 2, 520), badge, fill=(110, 150, 175, 230), font=badge_font)
+    draw.text(((w - bw) // 2, 532), badge, fill=(130, 118, 100, 230), font=badge_font)
 
     return img
 
 
 def main():
-    print("Generating Bolu 1024x1024 master icon...")
-    icon_1024 = make_bolu_icon(1024)
+    if not SOURCE_LOGO.exists():
+        raise FileNotFoundError(f"Missing source logo: {SOURCE_LOGO}")
+
+    source = Image.open(SOURCE_LOGO).convert("RGB")
+    print(f"Loaded source Bólú logo: {source.size}")
+
+    icon_1024 = make_bolu_icon(source, 1024)
 
     # 1. main/app_icon.png (128x128)
-    app_icon = icon_1024.resize((128, 128), Image.Resampling.LANCZOS)
-    app_icon.save(REPO_ROOT / "main" / "app_icon.png")
+    icon_1024.resize((128, 128), Image.Resampling.LANCZOS).save(REPO_ROOT / "main" / "app_icon.png")
     print("Saved main/app_icon.png")
 
     # 2. main/splash.png (800x600)
-    splash = make_splash(icon_1024)
-    splash.save(REPO_ROOT / "main" / "splash.png")
+    make_splash(source).save(REPO_ROOT / "main" / "splash.png")
     print("Saved main/splash.png")
 
-    # 3. platform/windows/godot.ico (multi-size)
+    # 3. platform/windows/godot.ico
     win_ico = REPO_ROOT / "platform" / "windows" / "godot.ico"
     if win_ico.parent.exists():
         icon_1024.save(
@@ -240,7 +161,7 @@ def main():
         )
         print(f"Saved {win_ico}")
 
-    # 4. macOS Bolu.icns using iconutil
+    # 4. macOS Bolu.icns
     if sys.platform == "darwin" and shutil.which("iconutil"):
         iconset_dir = REPO_ROOT / "misc" / "dist" / "Bolu.iconset"
         if iconset_dir.exists():
@@ -260,19 +181,16 @@ def main():
             ("icon_512x512@2x.png", 1024),
         ]
         for fname, dim in icns_sizes:
-            resized = icon_1024.resize((dim, dim), Image.Resampling.LANCZOS)
-            resized.save(iconset_dir / fname)
+            icon_1024.resize((dim, dim), Image.Resampling.LANCZOS).save(iconset_dir / fname)
 
         out_icns = REPO_ROOT / "misc" / "dist" / "macos_tools.app" / "Contents" / "Resources" / "Bolu.icns"
         subprocess.run(["iconutil", "-c", "icns", str(iconset_dir), "-o", str(out_icns)], check=True)
         shutil.rmtree(iconset_dir)
         print(f"Saved {out_icns}")
 
-    # 5. Also save master PNG in docs/assets for README & Linux desktop icon
-    docs_icon = REPO_ROOT / "docs" / "assets" / "bolu_icon.png"
-    docs_icon.parent.mkdir(parents=True, exist_ok=True)
-    icon_1024.resize((512, 512), Image.Resampling.LANCZOS).save(docs_icon)
-    print(f"Saved {docs_icon}")
+    # 5. docs/assets/bolu_icon.png (512x512)
+    icon_1024.resize((512, 512), Image.Resampling.LANCZOS).save(REPO_ROOT / "docs" / "assets" / "bolu_icon.png")
+    print("Saved docs/assets/bolu_icon.png")
 
 
 if __name__ == "__main__":
