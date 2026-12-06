@@ -57,8 +57,8 @@ void EditorAbout::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_TRANSLATION_CHANGED: {
 			_about_text_label->set_text(
-					String(U"© 2026 Cognitus Lab — Bolu Engine (AXIM-OS Exclusive).\n") +
-					String(U"Built on Godot Engine (© 2014-present ") + TTR("Godot Engine contributors") + U", MIT License).\n");
+					String(U"© 2026 Cognitus Lab — Bólú Engine (AXIM-OS Exclusive).\n") +
+					String(U"2D & 3D Visual Creation Studio — Zero CUDA.\n"));
 
 			_project_manager_label->set_text(TTR("Project Manager", "Job Title"));
 
