@@ -1,0 +1,183 @@
+#ifndef BOLU_CINEMA_EDITOR_PLUGIN_H
+#define BOLU_CINEMA_EDITOR_PLUGIN_H
+
+#ifdef TOOLS_ENABLED
+
+#include "editor/plugins/editor_plugin.h"
+#include "scene/resources/audio_stream_wav.h"
+#include "servers/audio/effects/audio_effect_record.h"
+
+class AudioStreamPlayer;
+class Button;
+class CheckBox;
+class EditorFileDialog;
+class HSlider;
+class ItemList;
+class Label;
+class LineEdit;
+class OptionButton;
+class RichTextLabel;
+class SpinBox;
+class TabContainer;
+class TextEdit;
+class Tree;
+class VBoxContainer;
+
+class BoluCinemaEditorPlugin : public EditorPlugin {
+	GDCLASS(BoluCinemaEditorPlugin, EditorPlugin);
+
+public:
+	struct StoryShot {
+		int index = 0;
+		String heading;
+		String framing;
+		double duration = 4.0;
+		String character;
+		String dialogue;
+		String action;
+	};
+
+	struct TimelineClip {
+		String name;
+		String track; // "V1 Video", "V2 Title", "A1 Voiceover", "A2 Music/SFX"
+		String file_path;
+		String overlay_text;
+		double trim_in = 0.0;
+		double trim_out = 0.0; // 0 = full length
+		double volume_db = 0.0;
+		String transition = "Cut"; // "Cut", "Fade In/Out"
+	};
+
+	struct MixerStrip {
+		String bus_name;
+		HSlider *vol_slider = nullptr;
+		Label *db_label = nullptr;
+		Button *mute_btn = nullptr;
+		Button *solo_btn = nullptr;
+	};
+
+private:
+	VBoxContainer *cinema_root = nullptr;
+	Label *header_status_label = nullptr;
+	TabContainer *studio_tabs = nullptr;
+	RichTextLabel *cinema_log = nullptr;
+
+	// --- Tab 1: Story & Storyboard (Trelby-inspired) ---
+	TextEdit *script_edit = nullptr;
+	Tree *storyboard_tree = nullptr;
+	Vector<StoryShot> parsed_shots;
+
+	// --- Tab 2: Video Recording & Timeline Editor (Kdenlive / Resolve Edit) ---
+	OptionButton *rec_res_option = nullptr;
+	OptionButton *rec_fps_option = nullptr;
+	SpinBox *rec_duration_spin = nullptr;
+	LineEdit *rec_name_edit = nullptr;
+	CheckBox *rec_overlay_vo_check = nullptr;
+
+	Tree *timeline_tree = nullptr;
+	Vector<TimelineClip> timeline_clips;
+	SpinBox *clip_trim_in_spin = nullptr;
+	SpinBox *clip_trim_out_spin = nullptr;
+	SpinBox *clip_vol_spin = nullptr;
+	LineEdit *clip_text_edit = nullptr;
+	OptionButton *clip_trans_option = nullptr;
+	EditorFileDialog *media_file_dialog = nullptr;
+	String pending_add_track;
+
+	// --- Tab 3: Color Grading (DaVinci Resolve Color-inspired) ---
+	OptionButton *lut_preset_option = nullptr;
+	HSlider *grade_brightness = nullptr;
+	HSlider *grade_contrast = nullptr;
+	HSlider *grade_saturation = nullptr;
+	HSlider *grade_gamma = nullptr;
+	HSlider *grade_warmth = nullptr;
+	CheckBox *grade_vignette_check = nullptr;
+	CheckBox *grade_letterbox_check = nullptr;
+	Label *grade_summary_label = nullptr;
+
+	// --- Tab 4: Sound Mixing & Voice Recording (Ardour / Fairlight-inspired) ---
+	LineEdit *vo_take_name_edit = nullptr;
+	Button *vo_record_btn = nullptr;
+	Button *vo_stop_btn = nullptr;
+	Label *vo_status_label = nullptr;
+	ItemList *vo_takes_list = nullptr;
+	AudioStreamPlayer *mic_capture_player = nullptr;
+	AudioStreamPlayer *vo_preview_player = nullptr;
+	Ref<AudioEffectRecord> mic_record_effect;
+	String latest_vo_path;
+	Vector<MixerStrip> mixer_strips;
+
+	// --- Deliver / Export Bar (DaVinci Resolve Deliver-inspired) ---
+	LineEdit *export_path_edit = nullptr;
+	OptionButton *export_quality_option = nullptr;
+
+	// Helpers
+	void _log(const String &p_msg);
+	String _ensure_cinema_subdir(const String &p_sub) const;
+	String _resolve_ffmpeg() const;
+	String _resolve_mcp_dir() const;
+	void _ensure_audio_buses();
+
+	// Storyboard & Imprint
+	void _build_story_tab(TabContainer *p_tabs);
+	void _insert_script_block(const String &p_block);
+	void _on_load_sample_script();
+	void _on_save_script();
+	void _parse_script_to_shots();
+	void _refresh_storyboard_tree();
+	void _on_imprint_to_scene();
+	void _on_ai_imprint_mcp();
+
+	// Video Recording & Timeline Editor
+	void _build_edit_tab(TabContainer *p_tabs);
+	void _on_record_scene_video();
+	void _refresh_timeline_tree();
+	void _on_timeline_selected();
+	void _on_add_media_requested(const String &p_track);
+	void _on_media_file_selected(const String &p_path);
+	void _on_add_title_clip();
+	void _on_apply_clip_edit();
+	void _on_move_clip_up();
+	void _on_move_clip_down();
+	void _on_remove_clip();
+	void _on_clear_timeline();
+
+	// Color Grading
+	void _build_color_tab(TabContainer *p_tabs);
+	void _on_lut_preset_selected(int p_idx);
+	void _on_grade_changed(double p_val);
+	void _on_grade_toggled(bool p_pressed);
+	void _update_grade_summary();
+	String _build_ffmpeg_color_filter() const;
+
+	// Sound Mixing & Voiceover
+	void _build_sound_tab(TabContainer *p_tabs);
+	void _refresh_vo_takes_list();
+	void _on_vo_record_start();
+	void _on_vo_record_stop();
+	void _on_vo_play_selected();
+	void _on_vo_overlay_on_timeline();
+	void _on_mixer_volume_changed(double p_val, int p_strip_idx);
+	void _on_mixer_mute_toggled(bool p_muted, int p_strip_idx);
+	void _on_mixer_solo_toggled(bool p_solo, int p_strip_idx);
+
+	// Deliver / Export
+	void _on_render_export_cinema();
+	void _on_open_exports_folder();
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_plugin_name() const override { return "Cinema"; }
+	virtual const Ref<Texture2D> get_plugin_icon() const override;
+	virtual bool has_main_screen() const override { return true; }
+	virtual void make_visible(bool p_visible) override;
+
+	BoluCinemaEditorPlugin();
+	~BoluCinemaEditorPlugin();
+};
+
+#endif // TOOLS_ENABLED
+
+#endif // BOLU_CINEMA_EDITOR_PLUGIN_H

@@ -4,6 +4,7 @@
 #include "axim_npc_memory.h"
 #include "axim_runtime.h"
 #ifdef TOOLS_ENABLED
+#include "bolu_cinema_editor_plugin.h"
 #include "bolu_mcp_editor_plugin.h"
 #include "editor/plugins/editor_plugin.h"
 #endif
@@ -27,6 +28,7 @@ void initialize_axim_os_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		EditorPlugins::add_by_type<BoluMCPEditorPlugin>();
+		EditorPlugins::add_by_type<BoluCinemaEditorPlugin>();
 	}
 #endif
 }

@@ -1,0 +1,1589 @@
+#ifdef TOOLS_ENABLED
+
+#include "bolu_cinema_editor_plugin.h"
+
+#include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/json.h"
+#include "core/object/callable_mp.h"
+#include "core/os/os.h"
+#include "editor/editor_main_screen.h"
+#include "editor/editor_node.h"
+#include "editor/editor_string_names.h"
+#include "editor/file_system/editor_file_system.h"
+#include "editor/gui/editor_file_dialog.h"
+#include "editor/themes/editor_scale.h"
+#include "scene/3d/camera_3d.h"
+#include "scene/animation/animation_player.h"
+#include "scene/audio/audio_stream_player.h"
+#include "scene/gui/box_container.h"
+#include "scene/gui/button.h"
+#include "scene/gui/check_box.h"
+#include "scene/gui/item_list.h"
+#include "scene/gui/label.h"
+#include "scene/gui/line_edit.h"
+#include "scene/gui/option_button.h"
+#include "scene/gui/rich_text_label.h"
+#include "scene/gui/scroll_container.h"
+#include "scene/gui/separator.h"
+#include "scene/gui/slider.h"
+#include "scene/gui/spin_box.h"
+#include "scene/gui/split_container.h"
+#include "scene/gui/tab_container.h"
+#include "scene/gui/text_edit.h"
+#include "scene/gui/tree.h"
+#include "scene/main/canvas_layer.h"
+#include "scene/resources/animation.h"
+#include "scene/resources/animation_library.h"
+#include "servers/audio/audio_server.h"
+#include "servers/audio/audio_stream.h"
+
+static const char *SAMPLE_SCREENPLAY =
+		"TITLE: REACTOR AWAKENING\n"
+		"CREDIT: Written in Bólú Cinema Studio\n\n"
+		"INT. FUSION REACTOR CHAMBER - NIGHT\n"
+		"WIDE ESTABLISHING SHOT. Golden plasma pulses inside the containment core. Cyan coolant towers hum.\n\n"
+		"COMMANDER ELENA\n"
+		"(calm, resolute)\n"
+		"Unit Seven, stabilize the magnetic rings before the surge peaks.\n\n"
+		"CUT TO:\n\n"
+		"INT. REACTOR CATWALK - CONTINUOUS\n"
+		"MEDIUM SHOT. Unit-07 Robot pivots toward the blazing core, chrome armor catching warm gold reflections.\n\n"
+		"UNIT-07\n"
+		"Acknowledged, Commander. Engaging AXIM harmonic dampening.\n\n"
+		"CUT TO:\n\n"
+		"EXT. UPPER OBSERVATION DECK - MOMENTS LATER\n"
+		"CLOSE-UP. Sparks cascade safely across the floor as the core locks into steady golden resonance.\n\n"
+		"COMMANDER ELENA\n"
+		"That's it. Power grid nominal. Welcome to Bólú.\n";
+
+void BoluCinemaEditorPlugin::_log(const String &p_msg) {
+	if (!cinema_log) {
+		return;
+	}
+	cinema_log->append_text(p_msg + "\n");
+	cinema_log->scroll_to_line(cinema_log->get_line_count() - 1);
+}
+
+String BoluCinemaEditorPlugin::_ensure_cinema_subdir(const String &p_sub) const {
+	const String root = ProjectSettings::get_singleton()->globalize_path("res://cinema");
+	const String target = p_sub.is_empty() ? root : root.path_join(p_sub);
+	DirAccess::make_dir_recursive_absolute(target);
+	return target;
+}
+
+String BoluCinemaEditorPlugin::_resolve_ffmpeg() const {
+	Vector<String> candidates;
+	candidates.push_back("/opt/homebrew/bin/ffmpeg");
+	candidates.push_back("/usr/local/bin/ffmpeg");
+	candidates.push_back("/usr/bin/ffmpeg");
+	for (const String &c : candidates) {
+		if (FileAccess::exists(c)) {
+			return c;
+		}
+	}
+	return "ffmpeg";
+}
+
+String BoluCinemaEditorPlugin::_resolve_mcp_dir() const {
+	const String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
+	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
+	Vector<String> candidates;
+	candidates.push_back(exe_dir.path_join("../Resources/bolu_mcp").simplify_path());
+	candidates.push_back(exe_dir.path_join("bolu_mcp").simplify_path());
+	candidates.push_back(exe_dir.path_join("../tools/bolu_mcp").simplify_path());
+	candidates.push_back(proj_dir.path_join("tools/bolu_mcp").simplify_path());
+	candidates.push_back(proj_dir.path_join("../../tools/bolu_mcp").simplify_path());
+	for (const String &dir : candidates) {
+		if (FileAccess::exists(dir.path_join("server.py"))) {
+			return dir;
+		}
+	}
+	return String();
+}
+
+void BoluCinemaEditorPlugin::_ensure_audio_buses() {
+	AudioServer *as = AudioServer::get_singleton();
+	if (!as) {
+		return;
+	}
+	const char *buses[] = { "Voiceover", "SFX", "Music", "BoluMicRecord" };
+	for (const char *bname : buses) {
+		if (as->get_bus_index(bname) == -1) {
+			int idx = as->get_bus_count();
+			as->add_bus(idx);
+			as->set_bus_name(idx, bname);
+			as->set_bus_send(idx, "Master");
+		}
+	}
+	int rec_idx = as->get_bus_index("BoluMicRecord");
+	if (rec_idx != -1) {
+		as->set_bus_mute(rec_idx, true); // Prevent speaker feedback while recording mic
+		bool has_rec = false;
+		for (int i = 0; i < as->get_bus_effect_count(rec_idx); i++) {
+			Ref<AudioEffectRecord> eff = as->get_bus_effect(rec_idx, i);
+			if (eff.is_valid()) {
+				mic_record_effect = eff;
+				has_rec = true;
+				break;
+			}
+		}
+		if (!has_rec) {
+			mic_record_effect.instantiate();
+			as->add_bus_effect(rec_idx, mic_record_effect);
+		}
+	}
+}
+
+// ============================================================================
+// TAB 1: STORY & STORYBOARD (Trelby-inspired)
+// ============================================================================
+
+void BoluCinemaEditorPlugin::_build_story_tab(TabContainer *p_tabs) {
+	HSplitContainer *split = memnew(HSplitContainer);
+	split->set_name("1. Story & Storyboard");
+	split->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	p_tabs->add_child(split);
+
+	// Left: Screenplay Script Frame
+	VBoxContainer *left_vb = memnew(VBoxContainer);
+	left_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	left_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	left_vb->set_custom_minimum_size(Size2(420 * EDSCALE, 0));
+	split->add_child(left_vb);
+
+	Label *script_title = memnew(Label("Screenplay Script Frame (Fountain / Trelby Workflow)"));
+	script_title->set_theme_type_variation("HeaderSmall");
+	left_vb->add_child(script_title);
+
+	HBoxContainer *el_bar = memnew(HBoxContainer);
+	left_vb->add_child(el_bar);
+
+	Button *btn_scene = memnew(Button("+ Scene"));
+	btn_scene->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_insert_script_block).bind("\nINT. LOCATION - DAY\n"));
+	el_bar->add_child(btn_scene);
+
+	Button *btn_action = memnew(Button("+ Action"));
+	btn_action->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_insert_script_block).bind("\nWIDE SHOT. Describe the visual action here.\n"));
+	el_bar->add_child(btn_action);
+
+	Button *btn_char = memnew(Button("+ Character"));
+	btn_char->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_insert_script_block).bind("\nCHARACTER NAME\nDialogue line here.\n"));
+	el_bar->add_child(btn_char);
+
+	Button *btn_trans = memnew(Button("+ Transition"));
+	btn_trans->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_insert_script_block).bind("\nCUT TO:\n"));
+	el_bar->add_child(btn_trans);
+
+	Button *btn_sample = memnew(Button("Sample Script"));
+	btn_sample->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_load_sample_script));
+	el_bar->add_child(btn_sample);
+
+	Button *btn_save = memnew(Button("Save Script"));
+	btn_save->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_save_script));
+	el_bar->add_child(btn_save);
+
+	script_edit = memnew(TextEdit);
+	script_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	script_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	script_edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_BOUNDARY);
+	script_edit->set_placeholder("Write your story / screenplay here (INT./EXT. headings, action, CHARACTER, dialogue)...");
+	// Load existing script if present, else starter sample
+	const String existing_script = ProjectSettings::get_singleton()->globalize_path("res://cinema/story_script.fountain");
+	if (FileAccess::exists(existing_script)) {
+		script_edit->set_text(FileAccess::get_file_as_string(existing_script));
+	} else {
+		script_edit->set_text(String::utf8(SAMPLE_SCREENPLAY));
+	}
+	left_vb->add_child(script_edit);
+
+	// Right: Visual Storyboard Board + Imprint Engine
+	VBoxContainer *right_vb = memnew(VBoxContainer);
+	right_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	right_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	split->add_child(right_vb);
+
+	Label *board_title = memnew(Label("Visual Storyboard & Scene Imprint"));
+	board_title->set_theme_type_variation("HeaderSmall");
+	right_vb->add_child(board_title);
+
+	HBoxContainer *imprint_bar = memnew(HBoxContainer);
+	right_vb->add_child(imprint_bar);
+
+	Button *btn_parse = memnew(Button("Parse Storyboard"));
+	btn_parse->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_parse_script_to_shots));
+	imprint_bar->add_child(btn_parse);
+
+	Button *btn_imprint = memnew(Button("Imprint to Scene (Auto-Setup)"));
+	btn_imprint->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_imprint_to_scene));
+	imprint_bar->add_child(btn_imprint);
+
+	Button *btn_ai_imprint = memnew(Button("AI Imprint via Bolu MCP"));
+	btn_ai_imprint->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_imprint_mcp));
+	imprint_bar->add_child(btn_ai_imprint);
+
+	storyboard_tree = memnew(Tree);
+	storyboard_tree->set_columns(5);
+	storyboard_tree->set_column_titles_visible(true);
+	storyboard_tree->set_column_title(0, "Shot");
+	storyboard_tree->set_column_title(1, "Scene Heading");
+	storyboard_tree->set_column_title(2, "Framing");
+	storyboard_tree->set_column_title(3, "Dur (s)");
+	storyboard_tree->set_column_title(4, "Dialogue / Action");
+	storyboard_tree->set_column_expand(0, false);
+	storyboard_tree->set_column_custom_minimum_width(0, 60 * EDSCALE);
+	storyboard_tree->set_column_expand(3, false);
+	storyboard_tree->set_column_custom_minimum_width(3, 65 * EDSCALE);
+	storyboard_tree->set_hide_root(true);
+	storyboard_tree->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	storyboard_tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	right_vb->add_child(storyboard_tree);
+
+	_parse_script_to_shots();
+}
+
+void BoluCinemaEditorPlugin::_insert_script_block(const String &p_block) {
+	if (!script_edit) {
+		return;
+	}
+	script_edit->insert_text_at_caret(p_block);
+}
+
+void BoluCinemaEditorPlugin::_on_load_sample_script() {
+	if (script_edit) {
+		script_edit->set_text(String::utf8(SAMPLE_SCREENPLAY));
+		_parse_script_to_shots();
+		_log("[color=#bd8b50]Loaded sample screenplay into Script Frame.[/color]");
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_save_script() {
+	if (!script_edit) {
+		return;
+	}
+	const String dir = _ensure_cinema_subdir("");
+	const String path = dir.path_join("story_script.fountain");
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+	if (f.is_valid()) {
+		f->store_string(script_edit->get_text());
+		f->close();
+		_log("[color=#6ee7b7]Saved screenplay to res://cinema/story_script.fountain[/color]");
+		if (EditorFileSystem::get_singleton()) {
+			EditorFileSystem::get_singleton()->scan();
+		}
+	}
+}
+
+void BoluCinemaEditorPlugin::_parse_script_to_shots() {
+	parsed_shots.clear();
+	if (!script_edit) {
+		return;
+	}
+
+	Vector<String> lines = script_edit->get_text().split("\n");
+	StoryShot current;
+	bool has_shot = false;
+	String pending_char;
+
+	for (int i = 0; i < lines.size(); i++) {
+		String line = lines[i].strip_edges();
+		if (line.is_empty() || line.begins_with("TITLE:") || line.begins_with("CREDIT:")) {
+			pending_char = "";
+			continue;
+		}
+		if (line.begins_with("INT.") || line.begins_with("EXT.") || line.begins_with("INT/EXT.")) {
+			if (has_shot) {
+				parsed_shots.push_back(current);
+			}
+			current = StoryShot();
+			current.index = parsed_shots.size() + 1;
+			current.heading = line;
+			current.framing = "Medium Shot";
+			current.duration = 4.5;
+			has_shot = true;
+			pending_char = "";
+			continue;
+		}
+		if (line.ends_with("TO:") || line == "FADE OUT." || line == "FADE IN:") {
+			pending_char = "";
+			continue;
+		}
+		if (!has_shot) {
+			current = StoryShot();
+			current.index = 1;
+			current.heading = "INT. SCENE 1 - DAY";
+			current.framing = "Wide Establishing";
+			current.duration = 4.5;
+			has_shot = true;
+		}
+
+		// Detect framing hints
+		String upper = line.to_upper();
+		if (upper.contains("WIDE") || upper.contains("ESTABLISHING")) {
+			current.framing = "Wide Establishing";
+		} else if (upper.contains("CLOSE-UP") || upper.contains("CLOSE UP")) {
+			current.framing = "Close-Up";
+		} else if (upper.contains("MEDIUM")) {
+			current.framing = "Medium Shot";
+		} else if (upper.contains("OVERHEAD") || upper.contains("AERIAL")) {
+			current.framing = "Overhead / Crane";
+		}
+
+		// Character cue (ALL CAPS, short, not parenthetical)
+		if (line == upper && line.length() <= 32 && !line.begins_with("(") && !line.contains(".")) {
+			pending_char = line;
+			if (current.character.is_empty()) {
+				current.character = line;
+			}
+			continue;
+		}
+		if (line.begins_with("(") && line.ends_with(")")) {
+			continue; // Parenthetical
+		}
+		if (!pending_char.is_empty()) {
+			if (!current.dialogue.is_empty()) {
+				current.dialogue += " ";
+			}
+			current.dialogue += pending_char + ": \"" + line + "\"";
+			current.duration = MAX(current.duration, 3.0 + double(line.length()) * 0.055);
+		} else {
+			if (!current.action.is_empty()) {
+				current.action += " ";
+			}
+			current.action += line;
+		}
+	}
+	if (has_shot) {
+		parsed_shots.push_back(current);
+	}
+
+	_refresh_storyboard_tree();
+}
+
+void BoluCinemaEditorPlugin::_refresh_storyboard_tree() {
+	if (!storyboard_tree) {
+		return;
+	}
+	storyboard_tree->clear();
+	TreeItem *root = storyboard_tree->create_item();
+	for (const StoryShot &s : parsed_shots) {
+		TreeItem *item = storyboard_tree->create_item(root);
+		item->set_text(0, vformat("#%02d", s.index));
+		item->set_text(1, s.heading);
+		item->set_text(2, s.framing);
+		item->set_text(3, String::num(s.duration, 1));
+		String summary = !s.dialogue.is_empty() ? s.dialogue : s.action;
+		item->set_text(4, summary);
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_imprint_to_scene() {
+	_on_save_script();
+	_parse_script_to_shots();
+
+	if (parsed_shots.is_empty()) {
+		_log("[color=#f0c36d]Write at least one scene heading or action line before clicking Imprint.[/color]");
+		return;
+	}
+
+	// 1. Save storyboard.json manifest
+	Array shots_json;
+	for (const StoryShot &s : parsed_shots) {
+		Dictionary d;
+		d["shot"] = s.index;
+		d["heading"] = s.heading;
+		d["framing"] = s.framing;
+		d["duration"] = s.duration;
+		d["character"] = s.character;
+		d["dialogue"] = s.dialogue;
+		d["action"] = s.action;
+		shots_json.push_back(d);
+	}
+	const String manifest_path = _ensure_cinema_subdir("").path_join("storyboard.json");
+	Ref<FileAccess> mf = FileAccess::open(manifest_path, FileAccess::WRITE);
+	if (mf.is_valid()) {
+		mf->store_string(JSON::stringify(shots_json, "  "));
+		mf->close();
+	}
+
+	// 2. Imprint directly into the active edited scene in Bolu
+	Node *scene_root = EditorNode::get_singleton()->get_edited_scene();
+	if (!scene_root) {
+		_log("[color=#f0c36d]Storyboard saved to res://cinema/storyboard.json. Open a 3D/2D scene first to imprint Camera3D & AnimationPlayer nodes directly into the scene tree.[/color]");
+	} else {
+		Node *old_rig = scene_root->get_node_or_null(NodePath("BoluCinemaRig"));
+		if (old_rig) {
+			scene_root->remove_child(old_rig);
+			memdelete(old_rig);
+		}
+
+		Node3D *rig = memnew(Node3D);
+		rig->set_name("BoluCinemaRig");
+		scene_root->add_child(rig);
+		rig->set_owner(scene_root);
+
+		// Subtitle / Dialogue overlay CanvasLayer
+		CanvasLayer *sub_layer = memnew(CanvasLayer);
+		sub_layer->set_name("CinemaSubtitleLayer");
+		rig->add_child(sub_layer);
+		sub_layer->set_owner(scene_root);
+
+		Label *sub_label = memnew(Label);
+		sub_label->set_name("SubtitleLabel");
+		sub_label->set_text(parsed_shots[0].dialogue.is_empty() ? parsed_shots[0].heading : parsed_shots[0].dialogue);
+		sub_label->set_anchors_preset(Control::PRESET_BOTTOM_WIDE);
+		sub_label->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+		sub_label->add_theme_font_size_override("font_size", 26);
+		sub_layer->add_child(sub_label);
+		sub_label->set_owner(scene_root);
+
+		// Voiceover AudioStreamPlayer routed to Voiceover bus
+		AudioStreamPlayer *vo_player = memnew(AudioStreamPlayer);
+		vo_player->set_name("CinemaVoiceoverPlayer");
+		vo_player->set_bus(SNAME("Voiceover"));
+		rig->add_child(vo_player);
+		vo_player->set_owner(scene_root);
+
+		// AnimationPlayer with timed camera & subtitle cuts
+		AnimationPlayer *director = memnew(AnimationPlayer);
+		director->set_name("CinemaDirector");
+		rig->add_child(director);
+		director->set_owner(scene_root);
+
+		Ref<Animation> cut_anim;
+		cut_anim.instantiate();
+
+		int sub_track = cut_anim->add_track(Animation::TYPE_VALUE);
+		cut_anim->track_set_path(sub_track, NodePath("CinemaSubtitleLayer/SubtitleLabel:text"));
+		cut_anim->value_track_set_update_mode(sub_track, Animation::UPDATE_DISCRETE);
+
+		double t_cursor = 0.0;
+		for (int i = 0; i < parsed_shots.size(); i++) {
+			const StoryShot &s = parsed_shots[i];
+			Camera3D *cam = memnew(Camera3D);
+			cam->set_name(vformat("ShotCam_%02d", s.index));
+
+			// Place cameras along a clean cinematic arc based on framing
+			double angle = -0.65 + (double(i) * 0.55);
+			double dist = 10.0;
+			double height = 3.2;
+			if (s.framing == "Wide Establishing") {
+				dist = 14.5;
+				height = 5.0;
+				cam->set_fov(65.0);
+			} else if (s.framing == "Close-Up") {
+				dist = 5.2;
+				height = 2.0;
+				cam->set_fov(40.0);
+			} else if (s.framing == "Overhead / Crane") {
+				dist = 11.0;
+				height = 9.5;
+				cam->set_fov(60.0);
+			} else {
+				cam->set_fov(50.0);
+			}
+
+			Vector3 pos(Math::sin(angle) * dist, height, Math::cos(angle) * dist);
+			Transform3D xform;
+			xform.origin = pos;
+			xform = xform.looking_at(Vector3(0, 1.5, 0), Vector3(0, 1, 0));
+			cam->set_transform(xform);
+			if (i == 0) {
+				cam->set_current(true);
+			}
+			rig->add_child(cam);
+			cam->set_owner(scene_root);
+
+			// Keyframe camera current toggle in CinemaDirector
+			int cam_track = cut_anim->add_track(Animation::TYPE_VALUE);
+			cut_anim->track_set_path(cam_track, NodePath(String(cam->get_name()) + ":current"));
+			cut_anim->value_track_set_update_mode(cam_track, Animation::UPDATE_DISCRETE);
+			cut_anim->track_insert_key(cam_track, t_cursor, true);
+			if (t_cursor > 0.0) {
+				cut_anim->track_insert_key(cam_track, 0.0, false);
+			}
+
+			// Keyframe subtitle text
+			String cue_text = !s.dialogue.is_empty() ? s.dialogue : s.heading;
+			cut_anim->track_insert_key(sub_track, t_cursor, cue_text);
+
+			t_cursor += s.duration;
+		}
+		cut_anim->set_length(MAX(t_cursor, 1.0));
+
+		Ref<AnimationLibrary> lib;
+		lib.instantiate();
+		lib->add_animation(SNAME("cinema_cut"), cut_anim);
+		director->add_animation_library(SNAME(""), lib);
+		director->set_autoplay("cinema_cut");
+
+		// Also auto-add subtitle/title beats to the Video Editor timeline!
+		for (const StoryShot &s : parsed_shots) {
+			TimelineClip tc;
+			tc.name = vformat("Beat #%02d: %s", s.index, s.heading.left(28));
+			tc.track = "V2 Title";
+			tc.overlay_text = !s.dialogue.is_empty() ? s.dialogue : s.heading;
+			tc.trim_in = 0.0;
+			tc.trim_out = s.duration;
+			tc.transition = "Fade In/Out";
+			timeline_clips.push_back(tc);
+		}
+		_refresh_timeline_tree();
+
+		_log(vformat("[color=#6ee7b7]✔ Imprinted %d storyboard shots into active scene under BoluCinemaRig (ShotCam_01..%02d, CinemaDirector animation %.1fs, SubtitleLayer, VoiceoverPlayer)![/color]",
+				parsed_shots.size(), parsed_shots.size(), t_cursor));
+	}
+
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->scan();
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_ai_imprint_mcp() {
+	_on_imprint_to_scene();
+	const String mcp_dir = _resolve_mcp_dir();
+	if (mcp_dir.is_empty()) {
+		_log("[color=#f0c36d]Bolu MCP not found for AI Imprint. Deterministic scene imprint succeeded above.[/color]");
+		return;
+	}
+	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
+	const String script_snippet = script_edit ? script_edit->get_text().left(1200) : String();
+	_log("[color=#bd8b50]▶ Sending storyboard to Bolu AI / MCP for 3D set dressing & AXIM-OS preview...[/color]");
+
+	List<String> args;
+	args.push_back(mcp_dir.path_join("byom_agent.py"));
+	args.push_back("Populate Bolu project '" + proj_dir + "' based on this cinema script and render an AXIM-OS preview:\n" + script_snippet);
+
+	String output;
+	int exit_code = 0;
+#ifdef WINDOWS_ENABLED
+	const String py = "python";
+#else
+	const String py = "python3";
+#endif
+	Error err = OS::get_singleton()->execute(py, args, &output, &exit_code, true);
+	if (err != OK || exit_code != 0) {
+		_log("[color=#f0c36d]AI MCP note (configure your Ollama/OpenAI key in the Bolu AI / MCP dock):[/color] " + output.strip_edges().left(300));
+	} else {
+		_log("[color=#6ee7b7]✔ AI MCP Imprint completed:[/color]\n" + output.strip_edges());
+	}
+}
+
+// ============================================================================
+// TAB 2: VIDEO RECORDING & NON-LINEAR TIMELINE EDITOR (Kdenlive / Resolve)
+// ============================================================================
+
+void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
+	VBoxContainer *vb = memnew(VBoxContainer);
+	vb->set_name("2. Video Record & Edit");
+	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->add_theme_constant_override("separation", 6 * EDSCALE);
+	p_tabs->add_child(vb);
+
+	// Top: Real-Time Scene Video Recorder
+	Label *rec_title = memnew(Label("Scene Video Recorder (Native MovieWriter + FFmpeg H.264)"));
+	rec_title->set_theme_type_variation("HeaderSmall");
+	vb->add_child(rec_title);
+
+	HBoxContainer *rec_bar = memnew(HBoxContainer);
+	vb->add_child(rec_bar);
+
+	rec_res_option = memnew(OptionButton);
+	rec_res_option->add_item("1280x720 (HD)", 0);
+	rec_res_option->add_item("1920x1080 (Full HD)", 1);
+	rec_res_option->add_item("1080x1920 (Vertical)", 2);
+	rec_bar->add_child(rec_res_option);
+
+	rec_fps_option = memnew(OptionButton);
+	rec_fps_option->add_item("24 FPS (Cinema)", 0);
+	rec_fps_option->add_item("30 FPS", 1);
+	rec_fps_option->add_item("60 FPS", 2);
+	rec_fps_option->select(1);
+	rec_bar->add_child(rec_fps_option);
+
+	rec_bar->add_child(memnew(Label("Sec:")));
+	rec_duration_spin = memnew(SpinBox);
+	rec_duration_spin->set_min(1.0);
+	rec_duration_spin->set_max(300.0);
+	rec_duration_spin->set_step(1.0);
+	rec_duration_spin->set_value(5.0);
+	rec_bar->add_child(rec_duration_spin);
+
+	rec_name_edit = memnew(LineEdit);
+	rec_name_edit->set_text("scene_take_01.mp4");
+	rec_name_edit->set_custom_minimum_size(Size2(180 * EDSCALE, 0));
+	rec_bar->add_child(rec_name_edit);
+
+	rec_overlay_vo_check = memnew(CheckBox);
+	rec_overlay_vo_check->set_text("Overlay Latest Voiceover");
+	rec_overlay_vo_check->set_pressed(true);
+	rec_bar->add_child(rec_overlay_vo_check);
+
+	Button *btn_rec = memnew(Button("Record Scene Video"));
+	btn_rec->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_record_scene_video));
+	rec_bar->add_child(btn_rec);
+
+	vb->add_child(memnew(HSeparator));
+
+	// Middle: Multi-Track Non-Linear Video Timeline
+	Label *tl_title = memnew(Label("Multi-Track Cinema Timeline (V1 Video • V2 Titles • A1 Voiceover • A2 Music/SFX)"));
+	tl_title->set_theme_type_variation("HeaderSmall");
+	vb->add_child(tl_title);
+
+	HBoxContainer *tl_bar = memnew(HBoxContainer);
+	vb->add_child(tl_bar);
+
+	Button *btn_add_v = memnew(Button("+ Video Clip (V1)"));
+	btn_add_v->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_add_media_requested).bind("V1 Video"));
+	tl_bar->add_child(btn_add_v);
+
+	Button *btn_add_t = memnew(Button("+ Title/Subtitle (V2)"));
+	btn_add_t->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_add_title_clip));
+	tl_bar->add_child(btn_add_t);
+
+	Button *btn_add_vo = memnew(Button("+ Voiceover (A1)"));
+	btn_add_vo->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_add_media_requested).bind("A1 Voiceover"));
+	tl_bar->add_child(btn_add_vo);
+
+	Button *btn_add_sfx = memnew(Button("+ Music/SFX (A2)"));
+	btn_add_sfx->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_add_media_requested).bind("A2 Music/SFX"));
+	tl_bar->add_child(btn_add_sfx);
+
+	Button *btn_up = memnew(Button("Move Up"));
+	btn_up->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_move_clip_up));
+	tl_bar->add_child(btn_up);
+
+	Button *btn_dn = memnew(Button("Move Down"));
+	btn_dn->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_move_clip_down));
+	tl_bar->add_child(btn_dn);
+
+	Button *btn_rm = memnew(Button("Remove"));
+	btn_rm->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_remove_clip));
+	tl_bar->add_child(btn_rm);
+
+	Button *btn_clr = memnew(Button("Clear"));
+	btn_clr->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_clear_timeline));
+	tl_bar->add_child(btn_clr);
+
+	timeline_tree = memnew(Tree);
+	timeline_tree->set_columns(6);
+	timeline_tree->set_column_titles_visible(true);
+	timeline_tree->set_column_title(0, "Track");
+	timeline_tree->set_column_title(1, "Clip / Overlay");
+	timeline_tree->set_column_title(2, "Trim In (s)");
+	timeline_tree->set_column_title(3, "Trim Out (s)");
+	timeline_tree->set_column_title(4, "Vol (dB)");
+	timeline_tree->set_column_title(5, "Transition");
+	timeline_tree->set_hide_root(true);
+	timeline_tree->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	timeline_tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	timeline_tree->connect("item_selected", callable_mp(this, &BoluCinemaEditorPlugin::_on_timeline_selected));
+	vb->add_child(timeline_tree);
+
+	// Selected Clip Trim / Edit Inspector Bar
+	HBoxContainer *edit_row = memnew(HBoxContainer);
+	vb->add_child(edit_row);
+
+	edit_row->add_child(memnew(Label("Trim In:")));
+	clip_trim_in_spin = memnew(SpinBox);
+	clip_trim_in_spin->set_min(0.0);
+	clip_trim_in_spin->set_max(3600.0);
+	clip_trim_in_spin->set_step(0.1);
+	edit_row->add_child(clip_trim_in_spin);
+
+	edit_row->add_child(memnew(Label("Trim Out (0=Full):")));
+	clip_trim_out_spin = memnew(SpinBox);
+	clip_trim_out_spin->set_min(0.0);
+	clip_trim_out_spin->set_max(3600.0);
+	clip_trim_out_spin->set_step(0.1);
+	edit_row->add_child(clip_trim_out_spin);
+
+	edit_row->add_child(memnew(Label("Vol dB:")));
+	clip_vol_spin = memnew(SpinBox);
+	clip_vol_spin->set_min(-48.0);
+	clip_vol_spin->set_max(12.0);
+	clip_vol_spin->set_step(0.5);
+	edit_row->add_child(clip_vol_spin);
+
+	edit_row->add_child(memnew(Label("Title:")));
+	clip_text_edit = memnew(LineEdit);
+	clip_text_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	clip_text_edit->set_placeholder("Overlay text for V2 Title clips");
+	edit_row->add_child(clip_text_edit);
+
+	clip_trans_option = memnew(OptionButton);
+	clip_trans_option->add_item("Cut", 0);
+	clip_trans_option->add_item("Fade In/Out", 1);
+	edit_row->add_child(clip_trans_option);
+
+	Button *btn_apply = memnew(Button("Apply Edit"));
+	btn_apply->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_apply_clip_edit));
+	edit_row->add_child(btn_apply);
+
+	media_file_dialog = memnew(EditorFileDialog);
+	media_file_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
+	media_file_dialog->set_access(EditorFileDialog::ACCESS_FILESYSTEM);
+	media_file_dialog->add_filter("*.mp4,*.mov,*.avi,*.mkv,*.webm", "Video Clips");
+	media_file_dialog->add_filter("*.wav,*.mp3,*.ogg,*.flac", "Audio Clips");
+	media_file_dialog->connect("file_selected", callable_mp(this, &BoluCinemaEditorPlugin::_on_media_file_selected));
+	vb->add_child(media_file_dialog);
+}
+
+void BoluCinemaEditorPlugin::_on_record_scene_video() {
+	const String rec_dir = _ensure_cinema_subdir("recordings");
+	const String raw_avi = rec_dir.path_join("_bolu_raw_capture.avi");
+	String out_name = rec_name_edit->get_text().strip_edges();
+	if (out_name.is_empty()) {
+		out_name = "scene_take_01.mp4";
+	}
+	if (!out_name.ends_with(".mp4")) {
+		out_name += ".mp4";
+	}
+	const String out_mp4 = rec_dir.path_join(out_name);
+
+	const int fps_vals[] = { 24, 30, 60 };
+	int fps = fps_vals[CLAMP(rec_fps_option->get_selected(), 0, 2)];
+	int frames = MAX(1, int(rec_duration_spin->get_value() * fps));
+
+	String res_str = "1280x720";
+	if (rec_res_option->get_selected() == 1) {
+		res_str = "1920x1080";
+	} else if (rec_res_option->get_selected() == 2) {
+		res_str = "1080x1920";
+	}
+
+	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
+	const String bolu_exe = OS::get_singleton()->get_executable_path();
+
+	_log(vformat("[color=#bd8b50]▶ Recording %d frames (%s @ %d FPS) using native Bólú MovieWriter...[/color]", frames, res_str, fps));
+
+	List<String> rec_args;
+	rec_args.push_back("--path");
+	rec_args.push_back(proj_dir);
+	rec_args.push_back("--write-movie");
+	rec_args.push_back(raw_avi);
+	rec_args.push_back("--fixed-fps");
+	rec_args.push_back(itos(fps));
+	rec_args.push_back("--quit-after");
+	rec_args.push_back(itos(frames));
+	rec_args.push_back("--resolution");
+	rec_args.push_back(res_str);
+
+	String output;
+	int exit_code = 0;
+	Error err = OS::get_singleton()->execute(bolu_exe, rec_args, &output, &exit_code, true);
+	if (err != OK || !FileAccess::exists(raw_avi)) {
+		_log("[color=#ff6b6b]MovieWriter capture failed (code " + itos(exit_code) + "):[/color] " + output.strip_edges().left(400));
+		return;
+	}
+
+	// Transcode to H.264 MP4 (and optionally overlay latest voiceover WAV!)
+	List<String> ff_args;
+	ff_args.push_back("-y");
+	ff_args.push_back("-i");
+	ff_args.push_back(raw_avi);
+	const bool use_vo = rec_overlay_vo_check && rec_overlay_vo_check->is_pressed() && !latest_vo_path.is_empty() && FileAccess::exists(latest_vo_path);
+	if (use_vo) {
+		ff_args.push_back("-i");
+		ff_args.push_back(latest_vo_path);
+		ff_args.push_back("-filter_complex");
+		ff_args.push_back("[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=2[aout]");
+		ff_args.push_back("-map");
+		ff_args.push_back("0:v");
+		ff_args.push_back("-map");
+		ff_args.push_back("[aout]");
+	}
+	ff_args.push_back("-c:v");
+	ff_args.push_back("libx264");
+	ff_args.push_back("-pix_fmt");
+	ff_args.push_back("yuv420p");
+	ff_args.push_back("-c:a");
+	ff_args.push_back("aac");
+	ff_args.push_back(out_mp4);
+
+	String ff_out;
+	int ff_code = 0;
+	OS::get_singleton()->execute(_resolve_ffmpeg(), ff_args, &ff_out, &ff_code, true);
+	DirAccess::remove_absolute(raw_avi);
+
+	if (ff_code != 0 || !FileAccess::exists(out_mp4)) {
+		_log("[color=#ff6b6b]FFmpeg MP4 encode failed:[/color] " + ff_out.strip_edges().left(400));
+		return;
+	}
+
+	TimelineClip clip;
+	clip.name = out_name;
+	clip.track = "V1 Video";
+	clip.file_path = out_mp4;
+	clip.trim_in = 0.0;
+	clip.trim_out = rec_duration_spin->get_value();
+	timeline_clips.push_back(clip);
+	_refresh_timeline_tree();
+
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->scan();
+	}
+	_log("[color=#6ee7b7]✔ Recorded & added to V1 Timeline:[/color] " + out_mp4 + (use_vo ? " (with Voiceover overlay)" : ""));
+}
+
+void BoluCinemaEditorPlugin::_refresh_timeline_tree() {
+	if (!timeline_tree) {
+		return;
+	}
+	timeline_tree->clear();
+	TreeItem *root = timeline_tree->create_item();
+	for (int i = 0; i < timeline_clips.size(); i++) {
+		const TimelineClip &c = timeline_clips[i];
+		TreeItem *item = timeline_tree->create_item(root);
+		item->set_metadata(0, i);
+		item->set_text(0, c.track);
+		item->set_text(1, c.track == "V2 Title" ? (c.name + " [" + c.overlay_text.left(24) + "]") : c.name);
+		item->set_text(2, String::num(c.trim_in, 1));
+		item->set_text(3, c.trim_out <= 0.0 ? "Full" : String::num(c.trim_out, 1));
+		item->set_text(4, String::num(c.volume_db, 1));
+		item->set_text(5, c.transition);
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_timeline_selected() {
+	TreeItem *sel = timeline_tree ? timeline_tree->get_selected() : nullptr;
+	if (!sel) {
+		return;
+	}
+	int idx = int(sel->get_metadata(0));
+	if (idx < 0 || idx >= timeline_clips.size()) {
+		return;
+	}
+	const TimelineClip &c = timeline_clips[idx];
+	clip_trim_in_spin->set_value(c.trim_in);
+	clip_trim_out_spin->set_value(c.trim_out);
+	clip_vol_spin->set_value(c.volume_db);
+	clip_text_edit->set_text(c.overlay_text);
+	clip_trans_option->select(c.transition == "Fade In/Out" ? 1 : 0);
+}
+
+void BoluCinemaEditorPlugin::_on_add_media_requested(const String &p_track) {
+	pending_add_track = p_track;
+	if (media_file_dialog) {
+		media_file_dialog->set_current_dir(_ensure_cinema_subdir(""));
+		media_file_dialog->popup_file_dialog();
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_media_file_selected(const String &p_path) {
+	TimelineClip clip;
+	clip.name = p_path.get_file();
+	clip.track = pending_add_track.is_empty() ? String("V1 Video") : pending_add_track;
+	clip.file_path = p_path;
+	timeline_clips.push_back(clip);
+	_refresh_timeline_tree();
+	_log("[color=#6ee7b7]Added to " + clip.track + ":[/color] " + clip.name);
+}
+
+void BoluCinemaEditorPlugin::_on_add_title_clip() {
+	TimelineClip clip;
+	clip.name = vformat("Title #%d", timeline_clips.size() + 1);
+	clip.track = "V2 Title";
+	clip.overlay_text = "BÓLÚ CINEMA STUDIO";
+	clip.trim_in = 0.0;
+	clip.trim_out = 4.0;
+	clip.transition = "Fade In/Out";
+	timeline_clips.push_back(clip);
+	_refresh_timeline_tree();
+}
+
+void BoluCinemaEditorPlugin::_on_apply_clip_edit() {
+	TreeItem *sel = timeline_tree ? timeline_tree->get_selected() : nullptr;
+	if (!sel) {
+		return;
+	}
+	int idx = int(sel->get_metadata(0));
+	if (idx < 0 || idx >= timeline_clips.size()) {
+		return;
+	}
+	TimelineClip &c = timeline_clips.write[idx];
+	c.trim_in = clip_trim_in_spin->get_value();
+	c.trim_out = clip_trim_out_spin->get_value();
+	c.volume_db = clip_vol_spin->get_value();
+	c.overlay_text = clip_text_edit->get_text();
+	c.transition = clip_trans_option->get_selected() == 1 ? "Fade In/Out" : "Cut";
+	_refresh_timeline_tree();
+}
+
+void BoluCinemaEditorPlugin::_on_move_clip_up() {
+	TreeItem *sel = timeline_tree ? timeline_tree->get_selected() : nullptr;
+	if (!sel) {
+		return;
+	}
+	int idx = int(sel->get_metadata(0));
+	if (idx <= 0 || idx >= timeline_clips.size()) {
+		return;
+	}
+	SWAP(timeline_clips.write[idx], timeline_clips.write[idx - 1]);
+	_refresh_timeline_tree();
+}
+
+void BoluCinemaEditorPlugin::_on_move_clip_down() {
+	TreeItem *sel = timeline_tree ? timeline_tree->get_selected() : nullptr;
+	if (!sel) {
+		return;
+	}
+	int idx = int(sel->get_metadata(0));
+	if (idx < 0 || idx >= timeline_clips.size() - 1) {
+		return;
+	}
+	SWAP(timeline_clips.write[idx], timeline_clips.write[idx + 1]);
+	_refresh_timeline_tree();
+}
+
+void BoluCinemaEditorPlugin::_on_remove_clip() {
+	TreeItem *sel = timeline_tree ? timeline_tree->get_selected() : nullptr;
+	if (!sel) {
+		return;
+	}
+	int idx = int(sel->get_metadata(0));
+	if (idx >= 0 && idx < timeline_clips.size()) {
+		timeline_clips.remove_at(idx);
+		_refresh_timeline_tree();
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_clear_timeline() {
+	timeline_clips.clear();
+	_refresh_timeline_tree();
+}
+
+// ============================================================================
+// TAB 3: COLOR GRADING (DaVinci Resolve Color-inspired)
+// ============================================================================
+
+void BoluCinemaEditorPlugin::_build_color_tab(TabContainer *p_tabs) {
+	VBoxContainer *vb = memnew(VBoxContainer);
+	vb->set_name("3. Color Grade");
+	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->add_theme_constant_override("separation", 8 * EDSCALE);
+	p_tabs->add_child(vb);
+
+	Label *title = memnew(Label("DaVinci-Style Cinema Color Grading & LUT Looks"));
+	title->set_theme_type_variation("HeaderSmall");
+	vb->add_child(title);
+
+	HBoxContainer *preset_row = memnew(HBoxContainer);
+	vb->add_child(preset_row);
+	preset_row->add_child(memnew(Label("Cinema Look / LUT Preset:")));
+
+	lut_preset_option = memnew(OptionButton);
+	lut_preset_option->add_item("Neutral (Rec.709)", 0);
+	lut_preset_option->add_item("Warm Bólú Cinema", 1);
+	lut_preset_option->add_item("Teal & Orange Blockbuster", 2);
+	lut_preset_option->add_item("Noir Monochrome", 3);
+	lut_preset_option->add_item("Golden Hour Film", 4);
+	lut_preset_option->add_item("Cyberpunk Neon", 5);
+	lut_preset_option->connect("item_selected", callable_mp(this, &BoluCinemaEditorPlugin::_on_lut_preset_selected));
+	preset_row->add_child(lut_preset_option);
+
+	auto add_slider_row = [&](const String &p_label, double p_min, double p_max, double p_val, double p_step) -> HSlider * {
+		HBoxContainer *r = memnew(HBoxContainer);
+		Label *l = memnew(Label(p_label));
+		l->set_custom_minimum_size(Size2(180 * EDSCALE, 0));
+		r->add_child(l);
+		HSlider *s = memnew(HSlider);
+		s->set_min(p_min);
+		s->set_max(p_max);
+		s->set_step(p_step);
+		s->set_value(p_val);
+		s->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+		s->connect("value_changed", callable_mp(this, &BoluCinemaEditorPlugin::_on_grade_changed));
+		r->add_child(s);
+		vb->add_child(r);
+		return s;
+	};
+
+	grade_brightness = add_slider_row("Exposure / Brightness", -0.5, 0.5, 0.0, 0.02);
+	grade_contrast = add_slider_row("Contrast", 0.5, 1.8, 1.0, 0.02);
+	grade_saturation = add_slider_row("Saturation", 0.0, 2.0, 1.0, 0.02);
+	grade_gamma = add_slider_row("Lift / Gamma", 0.5, 1.8, 1.0, 0.02);
+	grade_warmth = add_slider_row("Color Temp (Cool ↔ Warm)", -0.35, 0.35, 0.0, 0.01);
+
+	HBoxContainer *fx_row = memnew(HBoxContainer);
+	vb->add_child(fx_row);
+
+	grade_vignette_check = memnew(CheckBox);
+	grade_vignette_check->set_text("Cinematic Lens Vignette");
+	grade_vignette_check->connect("toggled", callable_mp(this, &BoluCinemaEditorPlugin::_on_grade_toggled));
+	fx_row->add_child(grade_vignette_check);
+
+	grade_letterbox_check = memnew(CheckBox);
+	grade_letterbox_check->set_text("2.39:1 Anamorphic Letterbox Bars");
+	grade_letterbox_check->connect("toggled", callable_mp(this, &BoluCinemaEditorPlugin::_on_grade_toggled));
+	fx_row->add_child(grade_letterbox_check);
+
+	grade_summary_label = memnew(Label);
+	grade_summary_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	vb->add_child(grade_summary_label);
+	_update_grade_summary();
+}
+
+void BoluCinemaEditorPlugin::_on_lut_preset_selected(int p_idx) {
+	switch (p_idx) {
+		case 0: // Neutral
+			grade_brightness->set_value(0.0);
+			grade_contrast->set_value(1.0);
+			grade_saturation->set_value(1.0);
+			grade_gamma->set_value(1.0);
+			grade_warmth->set_value(0.0);
+			grade_vignette_check->set_pressed(false);
+			break;
+		case 1: // Warm Bolu Cinema
+			grade_brightness->set_value(0.02);
+			grade_contrast->set_value(1.12);
+			grade_saturation->set_value(1.08);
+			grade_gamma->set_value(0.96);
+			grade_warmth->set_value(0.14);
+			grade_vignette_check->set_pressed(true);
+			break;
+		case 2: // Teal & Orange
+			grade_brightness->set_value(0.0);
+			grade_contrast->set_value(1.22);
+			grade_saturation->set_value(1.25);
+			grade_gamma->set_value(0.94);
+			grade_warmth->set_value(0.08);
+			grade_vignette_check->set_pressed(true);
+			break;
+		case 3: // Noir Monochrome
+			grade_brightness->set_value(-0.04);
+			grade_contrast->set_value(1.38);
+			grade_saturation->set_value(0.0);
+			grade_gamma->set_value(0.90);
+			grade_warmth->set_value(0.0);
+			grade_vignette_check->set_pressed(true);
+			break;
+		case 4: // Golden Hour
+			grade_brightness->set_value(0.05);
+			grade_contrast->set_value(1.08);
+			grade_saturation->set_value(1.18);
+			grade_gamma->set_value(1.04);
+			grade_warmth->set_value(0.22);
+			grade_vignette_check->set_pressed(true);
+			break;
+		case 5: // Cyberpunk Neon
+			grade_brightness->set_value(-0.02);
+			grade_contrast->set_value(1.28);
+			grade_saturation->set_value(1.45);
+			grade_gamma->set_value(0.92);
+			grade_warmth->set_value(-0.16);
+			grade_vignette_check->set_pressed(true);
+			break;
+	}
+	_update_grade_summary();
+}
+
+void BoluCinemaEditorPlugin::_on_grade_changed(double p_val) {
+	_update_grade_summary();
+}
+
+void BoluCinemaEditorPlugin::_on_grade_toggled(bool p_pressed) {
+	_update_grade_summary();
+}
+
+void BoluCinemaEditorPlugin::_update_grade_summary() {
+	if (!grade_summary_label) {
+		return;
+	}
+	grade_summary_label->set_text("Active Color Pipeline: " + _build_ffmpeg_color_filter());
+}
+
+String BoluCinemaEditorPlugin::_build_ffmpeg_color_filter() const {
+	Vector<String> parts;
+	parts.push_back(vformat("eq=brightness=%.2f:contrast=%.2f:saturation=%.2f:gamma=%.2f",
+			grade_brightness ? grade_brightness->get_value() : 0.0,
+			grade_contrast ? grade_contrast->get_value() : 1.0,
+			grade_saturation ? grade_saturation->get_value() : 1.0,
+			grade_gamma ? grade_gamma->get_value() : 1.0));
+	double w = grade_warmth ? grade_warmth->get_value() : 0.0;
+	if (Math::abs(w) > 0.005) {
+		parts.push_back(vformat("colorbalance=rm=%.2f:bm=%.2f", w, -w));
+	}
+	if (grade_vignette_check && grade_vignette_check->is_pressed()) {
+		parts.push_back("vignette=PI/4");
+	}
+	if (grade_letterbox_check && grade_letterbox_check->is_pressed()) {
+		parts.push_back("drawbox=x=0:y=0:w=iw:h=ih*0.11:color=black@1:t=fill,drawbox=x=0:y=ih*0.89:w=iw:h=ih*0.11:color=black@1:t=fill");
+	}
+	return String(",").join(parts);
+}
+
+// ============================================================================
+// TAB 4: SOUND MIXING & VOICE RECORDING (Ardour / Fairlight-inspired)
+// ============================================================================
+
+void BoluCinemaEditorPlugin::_build_sound_tab(TabContainer *p_tabs) {
+	VBoxContainer *vb = memnew(VBoxContainer);
+	vb->set_name("4. Sound & Voiceover");
+	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->add_theme_constant_override("separation", 8 * EDSCALE);
+	p_tabs->add_child(vb);
+
+	// Voiceover Recorder
+	Label *vo_title = memnew(Label("Voiceover Microphone Studio (Record & Overlay onto Video / Scene)"));
+	vo_title->set_theme_type_variation("HeaderSmall");
+	vb->add_child(vo_title);
+
+	HBoxContainer *vo_bar = memnew(HBoxContainer);
+	vb->add_child(vo_bar);
+
+	vo_bar->add_child(memnew(Label("Take Name:")));
+	vo_take_name_edit = memnew(LineEdit);
+	vo_take_name_edit->set_text("voiceover_take_01");
+	vo_take_name_edit->set_custom_minimum_size(Size2(180 * EDSCALE, 0));
+	vo_bar->add_child(vo_take_name_edit);
+
+	vo_record_btn = memnew(Button("Record Voiceover"));
+	vo_record_btn->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_vo_record_start));
+	vo_bar->add_child(vo_record_btn);
+
+	vo_stop_btn = memnew(Button("Stop & Save WAV"));
+	vo_stop_btn->set_disabled(true);
+	vo_stop_btn->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_vo_record_stop));
+	vo_bar->add_child(vo_stop_btn);
+
+	Button *btn_play = memnew(Button("Play Take"));
+	btn_play->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_vo_play_selected));
+	vo_bar->add_child(btn_play);
+
+	Button *btn_overlay = memnew(Button("+ Overlay on Video Timeline"));
+	btn_overlay->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_vo_overlay_on_timeline));
+	vo_bar->add_child(btn_overlay);
+
+	vo_status_label = memnew(Label("Mic Ready — Click Record Voiceover to capture live narration."));
+	vb->add_child(vo_status_label);
+
+	vo_takes_list = memnew(ItemList);
+	vo_takes_list->set_custom_minimum_size(Size2(0, 110 * EDSCALE));
+	vo_takes_list->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->add_child(vo_takes_list);
+
+	vb->add_child(memnew(HSeparator));
+
+	// Multi-Track Sound Mixer (Ardour-inspired channel strips)
+	Label *mix_title = memnew(Label("Multi-Track Sound Mixer (Ardour / Fairlight Bus Console)"));
+	mix_title->set_theme_type_variation("HeaderSmall");
+	vb->add_child(mix_title);
+
+	const char *strip_names[] = { "Master", "Voiceover", "SFX", "Music" };
+	mixer_strips.clear();
+	for (int i = 0; i < 4; i++) {
+		MixerStrip st;
+		st.bus_name = strip_names[i];
+
+		HBoxContainer *row = memnew(HBoxContainer);
+		vb->add_child(row);
+
+		Label *name_lbl = memnew(Label(st.bus_name));
+		name_lbl->set_custom_minimum_size(Size2(110 * EDSCALE, 0));
+		row->add_child(name_lbl);
+
+		st.vol_slider = memnew(HSlider);
+		st.vol_slider->set_min(-48.0);
+		st.vol_slider->set_max(6.0);
+		st.vol_slider->set_step(0.5);
+		st.vol_slider->set_value(0.0);
+		st.vol_slider->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+		st.vol_slider->connect("value_changed", callable_mp(this, &BoluCinemaEditorPlugin::_on_mixer_volume_changed).bind(i));
+		row->add_child(st.vol_slider);
+
+		st.db_label = memnew(Label("0.0 dB"));
+		st.db_label->set_custom_minimum_size(Size2(64 * EDSCALE, 0));
+		row->add_child(st.db_label);
+
+		st.mute_btn = memnew(Button("M"));
+		st.mute_btn->set_toggle_mode(true);
+		st.mute_btn->connect("toggled", callable_mp(this, &BoluCinemaEditorPlugin::_on_mixer_mute_toggled).bind(i));
+		row->add_child(st.mute_btn);
+
+		st.solo_btn = memnew(Button("S"));
+		st.solo_btn->set_toggle_mode(true);
+		st.solo_btn->connect("toggled", callable_mp(this, &BoluCinemaEditorPlugin::_on_mixer_solo_toggled).bind(i));
+		row->add_child(st.solo_btn);
+
+		mixer_strips.push_back(st);
+	}
+
+	_refresh_vo_takes_list();
+}
+
+void BoluCinemaEditorPlugin::_refresh_vo_takes_list() {
+	if (!vo_takes_list) {
+		return;
+	}
+	vo_takes_list->clear();
+	const String audio_dir = _ensure_cinema_subdir("audio");
+	Ref<DirAccess> da = DirAccess::open(audio_dir);
+	if (da.is_valid()) {
+		da->list_dir_begin();
+		String f = da->get_next();
+		while (!f.is_empty()) {
+			if (!da->current_is_dir() && (f.ends_with(".wav") || f.ends_with(".ogg") || f.ends_with(".mp3"))) {
+				vo_takes_list->add_item(f);
+				vo_takes_list->set_item_metadata(vo_takes_list->get_item_count() - 1, audio_dir.path_join(f));
+			}
+			f = da->get_next();
+		}
+		da->list_dir_end();
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_vo_record_start() {
+	_ensure_audio_buses();
+	if (!mic_record_effect.is_valid()) {
+		_log("[color=#ff6b6b]AudioEffectRecord unavailable.[/color]");
+		return;
+	}
+
+	if (!mic_capture_player) {
+		mic_capture_player = memnew(AudioStreamPlayer);
+		Ref<AudioStreamMicrophone> mic;
+		mic.instantiate();
+		mic_capture_player->set_stream(mic);
+		mic_capture_player->set_bus(SNAME("BoluMicRecord"));
+		cinema_root->add_child(mic_capture_player);
+	}
+	if (!mic_capture_player->is_playing()) {
+		mic_capture_player->play();
+	}
+	mic_record_effect->set_recording_active(true);
+	vo_record_btn->set_disabled(true);
+	vo_stop_btn->set_disabled(false);
+	vo_status_label->set_text("RECORDING LIVE MICROPHONE... Click 'Stop & Save WAV' when finished.");
+	_log("[color=#ff6b6b]● Recording live voiceover microphone...[/color]");
+}
+
+void BoluCinemaEditorPlugin::_on_vo_record_stop() {
+	if (!mic_record_effect.is_valid() || !mic_record_effect->is_recording_active()) {
+		return;
+	}
+	mic_record_effect->set_recording_active(false);
+	if (mic_capture_player) {
+		mic_capture_player->stop();
+	}
+	vo_record_btn->set_disabled(false);
+	vo_stop_btn->set_disabled(true);
+
+	Ref<AudioStreamWAV> wav = mic_record_effect->get_recording();
+	if (wav.is_null()) {
+		vo_status_label->set_text("No audio captured — ensure macOS/OS microphone permission is enabled.");
+		_log("[color=#f0c36d]No mic frames captured (check OS Microphone permission for Bolu).[/color]");
+		return;
+	}
+
+	String name = vo_take_name_edit->get_text().strip_edges();
+	if (name.is_empty()) {
+		name = "voiceover_take";
+	}
+	if (!name.ends_with(".wav")) {
+		name += ".wav";
+	}
+	const String save_path = _ensure_cinema_subdir("audio").path_join(name);
+	Error err = wav->save_to_wav(save_path);
+	if (err == OK) {
+		latest_vo_path = save_path;
+		vo_status_label->set_text("Saved voiceover take: res://cinema/audio/" + name);
+		_refresh_vo_takes_list();
+		if (EditorFileSystem::get_singleton()) {
+			EditorFileSystem::get_singleton()->scan();
+		}
+		_log("[color=#6ee7b7]✔ Saved voiceover WAV:[/color] " + save_path);
+	} else {
+		_log("[color=#ff6b6b]Failed to save WAV file (error " + itos(err) + ").[/color]");
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_vo_play_selected() {
+	Vector<int> sel = vo_takes_list->get_selected_items();
+	if (sel.is_empty()) {
+		return;
+	}
+	String path = vo_takes_list->get_item_metadata(sel[0]);
+	Ref<AudioStreamWAV> wav = AudioStreamWAV::load_from_file(path, Dictionary());
+	if (wav.is_null()) {
+		_log("[color=#f0c36d]Unable to load WAV preview:[/color] " + path);
+		return;
+	}
+	if (!vo_preview_player) {
+		vo_preview_player = memnew(AudioStreamPlayer);
+		vo_preview_player->set_bus(SNAME("Voiceover"));
+		cinema_root->add_child(vo_preview_player);
+	}
+	vo_preview_player->set_stream(wav);
+	vo_preview_player->play();
+	_log("[color=#bd8b50]▶ Playing voiceover take:[/color] " + path.get_file());
+}
+
+void BoluCinemaEditorPlugin::_on_vo_overlay_on_timeline() {
+	Vector<int> sel = vo_takes_list->get_selected_items();
+	String path = latest_vo_path;
+	if (!sel.is_empty()) {
+		path = vo_takes_list->get_item_metadata(sel[0]);
+	}
+	if (path.is_empty() || !FileAccess::exists(path)) {
+		_log("[color=#f0c36d]Record or select a voiceover take first.[/color]");
+		return;
+	}
+	TimelineClip clip;
+	clip.name = path.get_file();
+	clip.track = "A1 Voiceover";
+	clip.file_path = path;
+	clip.volume_db = mixer_strips.size() > 1 ? mixer_strips[1].vol_slider->get_value() : 0.0;
+	timeline_clips.push_back(clip);
+	_refresh_timeline_tree();
+	_log("[color=#6ee7b7]✔ Layered voiceover onto A1 Timeline:[/color] " + clip.name);
+}
+
+void BoluCinemaEditorPlugin::_on_mixer_volume_changed(double p_val, int p_strip_idx) {
+	if (p_strip_idx < 0 || p_strip_idx >= mixer_strips.size()) {
+		return;
+	}
+	MixerStrip &st = mixer_strips.write[p_strip_idx];
+	st.db_label->set_text(String::num(p_val, 1) + " dB");
+	int bus_idx = AudioServer::get_singleton()->get_bus_index(st.bus_name);
+	if (bus_idx != -1) {
+		AudioServer::get_singleton()->set_bus_volume_db(bus_idx, p_val);
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_mixer_mute_toggled(bool p_muted, int p_strip_idx) {
+	if (p_strip_idx < 0 || p_strip_idx >= mixer_strips.size()) {
+		return;
+	}
+	int bus_idx = AudioServer::get_singleton()->get_bus_index(mixer_strips[p_strip_idx].bus_name);
+	if (bus_idx != -1) {
+		AudioServer::get_singleton()->set_bus_mute(bus_idx, p_muted);
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_mixer_solo_toggled(bool p_solo, int p_strip_idx) {
+	if (p_strip_idx < 0 || p_strip_idx >= mixer_strips.size()) {
+		return;
+	}
+	int bus_idx = AudioServer::get_singleton()->get_bus_index(mixer_strips[p_strip_idx].bus_name);
+	if (bus_idx != -1) {
+		AudioServer::get_singleton()->set_bus_solo(bus_idx, p_solo);
+	}
+}
+
+// ============================================================================
+// DELIVER / FINAL CINEMA MP4 RENDER (FFmpeg Multi-Track + Color Grade + Audio Mix)
+// ============================================================================
+
+void BoluCinemaEditorPlugin::_on_render_export_cinema() {
+	Vector<TimelineClip> v1_clips;
+	Vector<TimelineClip> v2_titles;
+	Vector<TimelineClip> a_clips;
+
+	for (const TimelineClip &c : timeline_clips) {
+		if (c.track == "V1 Video" && FileAccess::exists(c.file_path)) {
+			v1_clips.push_back(c);
+		} else if (c.track == "V2 Title") {
+			v2_titles.push_back(c);
+		} else if ((c.track == "A1 Voiceover" || c.track == "A2 Music/SFX") && FileAccess::exists(c.file_path)) {
+			a_clips.push_back(c);
+		}
+	}
+
+	if (v1_clips.is_empty()) {
+		_log("[color=#f0c36d]Add or record at least one V1 Video clip before exporting final cinema MP4.[/color]");
+		return;
+	}
+
+	const String export_dir = _ensure_cinema_subdir("exports");
+	String out_name = export_path_edit->get_text().strip_edges();
+	if (out_name.is_empty()) {
+		out_name = "bolu_cinema_cut.mp4";
+	}
+	if (!out_name.ends_with(".mp4")) {
+		out_name += ".mp4";
+	}
+	const String out_path = export_dir.path_join(out_name);
+
+	// Build FFmpeg multi-track filtergraph (Video concat + Color Grading + Audio Overlay Mix)
+	List<String> args;
+	args.push_back("-y");
+	for (const TimelineClip &vc : v1_clips) {
+		if (vc.trim_in > 0.0) {
+			args.push_back("-ss");
+			args.push_back(String::num(vc.trim_in, 2));
+		}
+		if (vc.trim_out > vc.trim_in) {
+			args.push_back("-t");
+			args.push_back(String::num(vc.trim_out - vc.trim_in, 2));
+		}
+		args.push_back("-i");
+		args.push_back(vc.file_path);
+	}
+	for (const TimelineClip &ac : a_clips) {
+		args.push_back("-i");
+		args.push_back(ac.file_path);
+	}
+
+	String fc;
+	for (int i = 0; i < v1_clips.size(); i++) {
+		fc += vformat("[%d:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1[v%d];", i, i);
+	}
+	for (int i = 0; i < v1_clips.size(); i++) {
+		fc += vformat("[v%d]", i);
+	}
+	fc += vformat("concat=n=%d:v=1:a=0[vcat];", v1_clips.size());
+
+	// Apply DaVinci-style color grading filtergraph
+	String grade_chain = _build_ffmpeg_color_filter();
+	fc += "[vcat]" + grade_chain + "[vout]";
+
+	// Mix overlaid voiceover + music/SFX tracks with volume dB
+	if (!a_clips.is_empty()) {
+		fc += ";";
+		for (int i = 0; i < a_clips.size(); i++) {
+			int in_idx = v1_clips.size() + i;
+			fc += vformat("[%d:a]volume=%.1fdB[a%d];", in_idx, a_clips[i].volume_db, i);
+		}
+		for (int i = 0; i < a_clips.size(); i++) {
+			fc += vformat("[a%d]", i);
+		}
+		fc += vformat("amix=inputs=%d:duration=longest:dropout_transition=2[aout]", a_clips.size());
+	}
+
+	args.push_back("-filter_complex");
+	args.push_back(fc);
+	args.push_back("-map");
+	args.push_back("[vout]");
+	if (!a_clips.is_empty()) {
+		args.push_back("-map");
+		args.push_back("[aout]");
+		args.push_back("-c:a");
+		args.push_back("aac");
+		args.push_back("-b:a");
+		args.push_back("192k");
+	}
+	args.push_back("-c:v");
+	args.push_back("libx264");
+	args.push_back("-crf");
+	args.push_back(export_quality_option->get_selected() == 0 ? "16" : "21");
+	args.push_back("-pix_fmt");
+	args.push_back("yuv420p");
+	args.push_back(out_path);
+
+	_log("[color=#bd8b50]▶ Rendering final Cinema MP4 (Color Grade + Multi-Track Audio Mix)...[/color]");
+	String output;
+	int exit_code = 0;
+	OS::get_singleton()->execute(_resolve_ffmpeg(), args, &output, &exit_code, true);
+	if (exit_code != 0 || !FileAccess::exists(out_path)) {
+		_log("[color=#ff6b6b]Cinema Export failed (code " + itos(exit_code) + "):[/color] " + output.strip_edges().right(450));
+		return;
+	}
+
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->scan();
+	}
+	_log("[color=#6ee7b7]✔ Final Cinema MP4 exported:[/color] " + out_path);
+}
+
+void BoluCinemaEditorPlugin::_on_open_exports_folder() {
+	OS::get_singleton()->shell_open("file://" + _ensure_cinema_subdir("exports"));
+}
+
+// ============================================================================
+// PLUGIN LIFECYCLE
+// ============================================================================
+
+const Ref<Texture2D> BoluCinemaEditorPlugin::get_plugin_icon() const {
+	return EditorNode::get_singleton()->get_editor_theme()->get_icon(SNAME("AnimationPlayer"), EditorStringName(EditorIcons));
+}
+
+void BoluCinemaEditorPlugin::make_visible(bool p_visible) {
+	if (cinema_root) {
+		cinema_root->set_visible(p_visible);
+	}
+}
+
+void BoluCinemaEditorPlugin::_bind_methods() {
+}
+
+BoluCinemaEditorPlugin::BoluCinemaEditorPlugin() {
+	_ensure_audio_buses();
+
+	cinema_root = memnew(VBoxContainer);
+	cinema_root->set_name("BoluCinemaStudio");
+	cinema_root->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	cinema_root->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	cinema_root->add_theme_constant_override("separation", 6 * EDSCALE);
+
+	// Top Studio Header
+	HBoxContainer *header = memnew(HBoxContainer);
+	cinema_root->add_child(header);
+
+	Label *brand = memnew(Label("BÓLÚ CINEMA STUDIO  —  Story • Edit • Color • Sound • Deliver"));
+	brand->set_theme_type_variation("HeaderMedium");
+	brand->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	header->add_child(brand);
+
+	header_status_label = memnew(Label("FFmpeg: " + _resolve_ffmpeg()));
+	header->add_child(header_status_label);
+
+	// 4 Studio Pages
+	studio_tabs = memnew(TabContainer);
+	studio_tabs->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	studio_tabs->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	cinema_root->add_child(studio_tabs);
+
+	_build_story_tab(studio_tabs);
+	_build_edit_tab(studio_tabs);
+	_build_color_tab(studio_tabs);
+	_build_sound_tab(studio_tabs);
+
+	// Bottom Deliver / Export Bar
+	HBoxContainer *deliver_bar = memnew(HBoxContainer);
+	cinema_root->add_child(deliver_bar);
+
+	deliver_bar->add_child(memnew(Label("Deliver Export:")));
+	export_path_edit = memnew(LineEdit);
+	export_path_edit->set_text("bolu_cinema_cut.mp4");
+	export_path_edit->set_custom_minimum_size(Size2(220 * EDSCALE, 0));
+	deliver_bar->add_child(export_path_edit);
+
+	export_quality_option = memnew(OptionButton);
+	export_quality_option->add_item("Cinema Master (H.264 CRF 16)", 0);
+	export_quality_option->add_item("Web / YouTube (H.264 CRF 21)", 1);
+	deliver_bar->add_child(export_quality_option);
+
+	Button *btn_render = memnew(Button("Render & Export Final Cinema MP4"));
+	btn_render->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_render_export_cinema));
+	deliver_bar->add_child(btn_render);
+
+	Button *btn_open = memnew(Button("Open Exports Folder"));
+	btn_open->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_open_exports_folder));
+	deliver_bar->add_child(btn_open);
+
+	cinema_log = memnew(RichTextLabel);
+	cinema_log->set_use_bbcode(true);
+	cinema_log->set_scroll_follow(true);
+	cinema_log->set_selection_enabled(true);
+	cinema_log->set_custom_minimum_size(Size2(0, 95 * EDSCALE));
+	cinema_log->append_text("[color=#bd8b50]Bólú Cinema Studio ready.[/color] Write your story in Tab 1 and click [b]Imprint to Scene[/b], record voiceover in Tab 4, color grade in Tab 3, and export final MP4 below.\n");
+	cinema_root->add_child(cinema_log);
+
+	EditorNode::get_singleton()->get_editor_main_screen()->get_control()->add_child(cinema_root);
+	cinema_root->hide();
+}
+
+BoluCinemaEditorPlugin::~BoluCinemaEditorPlugin() {
+	if (cinema_root) {
+		cinema_root->queue_free();
+		cinema_root = nullptr;
+	}
+}
+
+#endif // TOOLS_ENABLED
