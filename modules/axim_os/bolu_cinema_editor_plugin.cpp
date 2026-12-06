@@ -5,6 +5,7 @@
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
@@ -13,6 +14,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_file_dialog.h"
+#include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/animation/animation_player.h"
@@ -32,10 +34,13 @@
 #include "scene/gui/split_container.h"
 #include "scene/gui/tab_container.h"
 #include "scene/gui/text_edit.h"
+#include "scene/gui/texture_rect.h"
 #include "scene/gui/tree.h"
 #include "scene/main/canvas_layer.h"
+#include "scene/main/timer.h"
 #include "scene/resources/animation.h"
 #include "scene/resources/animation_library.h"
+#include "scene/resources/image_texture.h"
 #include "servers/audio/audio_server.h"
 #include "servers/audio/audio_stream.h"
 
@@ -74,6 +79,12 @@ String BoluCinemaEditorPlugin::_ensure_cinema_subdir(const String &p_sub) const 
 }
 
 String BoluCinemaEditorPlugin::_resolve_ffmpeg() const {
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/ffmpeg_path")) {
+		String custom = String(EditorSettings::get_singleton()->get_setting("bolu/cinema/ffmpeg_path")).strip_edges();
+		if (!custom.is_empty() && FileAccess::exists(custom)) {
+			return custom;
+		}
+	}
 	Vector<String> candidates;
 	candidates.push_back("/opt/homebrew/bin/ffmpeg");
 	candidates.push_back("/usr/local/bin/ffmpeg");
@@ -143,6 +154,12 @@ void BoluCinemaEditorPlugin::_on_toggle_log_drawer() {
 }
 
 String BoluCinemaEditorPlugin::_resolve_mcp_dir() const {
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/mcp/server_path")) {
+		String custom = String(EditorSettings::get_singleton()->get_setting("bolu/mcp/server_path")).strip_edges();
+		if (!custom.is_empty() && FileAccess::exists(custom)) {
+			return custom.get_base_dir();
+		}
+	}
 	const String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
 	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
 	Vector<String> candidates;
@@ -655,6 +672,28 @@ void BoluCinemaEditorPlugin::_on_ai_imprint_mcp() {
 	}
 	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
 	const String script_snippet = script_edit ? script_edit->get_text().left(1200) : String();
+
+	// Sync MCP connector configuration from Editor Settings -> Bolu -> Mcp
+	if (EditorSettings::get_singleton()) {
+		EditorSettings *es = EditorSettings::get_singleton();
+		if (es->has_setting("bolu/mcp/base_url")) {
+			String url = String(es->get_setting("bolu/mcp/base_url")).strip_edges();
+			if (!url.is_empty()) {
+				OS::get_singleton()->set_environment("BYOM_BASE_URL", url);
+			}
+		}
+		if (es->has_setting("bolu/mcp/model")) {
+			String model = String(es->get_setting("bolu/mcp/model")).strip_edges();
+			if (!model.is_empty()) {
+				OS::get_singleton()->set_environment("BYOM_MODEL", model);
+			}
+		}
+		if (es->has_setting("bolu/mcp/api_key")) {
+			OS::get_singleton()->set_environment("BYOM_API_KEY", String(es->get_setting("bolu/mcp/api_key")).strip_edges());
+		}
+	}
+	OS::get_singleton()->set_environment("BOLU_PROJECT_DIR", proj_dir);
+
 	_log(String::utf8("[color=#bd8b50]▶ Sending storyboard to Bolu AI / MCP for 3D set dressing & AXIM-OS preview...[/color]"));
 
 	List<String> args;
@@ -670,9 +709,22 @@ void BoluCinemaEditorPlugin::_on_ai_imprint_mcp() {
 #endif
 	Error err = OS::get_singleton()->execute(py, args, &output, &exit_code, true);
 	if (err != OK || exit_code != 0) {
-		_log("[color=#f0c36d]AI MCP note (configure your Ollama/OpenAI key in the Bolu AI / MCP dock):[/color] " + output.strip_edges().left(300));
+		_log("[color=#f0c36d]AI MCP note (configure in Editor Settings -> Bolu -> Mcp or Bolu AI / MCP dock):[/color] " + output.strip_edges().left(360));
 	} else {
 		_log(String::utf8("[color=#6ee7b7]✔ AI MCP Imprint completed:[/color]\n") + output.strip_edges());
+		// If MCP rendered a preview PNG, display it directly on the Cinema Video Preview Monitor
+		int key_pos = output.find("\"preview_png\"");
+		if (key_pos != -1) {
+			int colon = output.find(":", key_pos);
+			int q1 = output.find("\"", colon + 1);
+			int q2 = output.find("\"", q1 + 1);
+			if (q1 != -1 && q2 > q1) {
+				String png_path = output.substr(q1 + 1, q2 - q1 - 1);
+				if (FileAccess::exists(png_path)) {
+					_load_preview_image(png_path, "MCP 3D Preview: " + png_path.get_file());
+				}
+			}
+		}
 	}
 }
 
@@ -712,6 +764,14 @@ void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
 	rec_res_option->add_item("1280x720 (HD)", 0);
 	rec_res_option->add_item("1920x1080 (Full HD)", 1);
 	rec_res_option->add_item("1080x1920 (Vertical)", 2);
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/default_resolution")) {
+		String def_res = EditorSettings::get_singleton()->get_setting("bolu/cinema/default_resolution");
+		if (def_res == "1920x1080") {
+			rec_res_option->select(1);
+		} else if (def_res == "1080x1920") {
+			rec_res_option->select(2);
+		}
+	}
 	rec_bar->add_child(rec_res_option);
 
 	rec_fps_option = memnew(OptionButton);
@@ -719,6 +779,14 @@ void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
 	rec_fps_option->add_item("30 FPS", 1);
 	rec_fps_option->add_item("60 FPS", 2);
 	rec_fps_option->select(1);
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/default_fps")) {
+		int def_fps = int(EditorSettings::get_singleton()->get_setting("bolu/cinema/default_fps"));
+		if (def_fps == 24) {
+			rec_fps_option->select(0);
+		} else if (def_fps == 60) {
+			rec_fps_option->select(2);
+		}
+	}
 	rec_bar->add_child(rec_fps_option);
 
 	rec_bar->add_child(memnew(Label("Sec:")));
@@ -736,20 +804,33 @@ void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
 
 	rec_overlay_vo_check = memnew(CheckBox);
 	rec_overlay_vo_check->set_text("Overlay Latest Voiceover");
-	rec_overlay_vo_check->set_pressed(true);
+	bool auto_vo = true;
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/auto_overlay_voiceover")) {
+		auto_vo = bool(EditorSettings::get_singleton()->get_setting("bolu/cinema/auto_overlay_voiceover"));
+	}
+	rec_overlay_vo_check->set_pressed(auto_vo);
 	rec_bar->add_child(rec_overlay_vo_check);
 
 	Button *btn_rec = memnew(Button("Record Scene Video"));
 	btn_rec->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_record_scene_video));
 	rec_bar->add_child(btn_rec);
 
-	// Bottom Pane: Multi-Track Non-Linear Video Timeline
+	// Bottom Pane: Draggable Horizontal Split (Left = Timeline, Right = Cinema Video Preview Monitor)
+	edit_hsplit = memnew(HSplitContainer);
+	edit_hsplit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	edit_hsplit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	edit_hsplit->set_clip_contents(true);
+	edit_hsplit->set_dragger_visibility(SplitContainer::DRAGGER_VISIBLE);
+	edit_hsplit->add_theme_constant_override("separation", 10 * EDSCALE);
+	edit_vsplit->add_child(edit_hsplit);
+
 	VBoxContainer *vb = memnew(VBoxContainer);
 	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	vb->set_clip_contents(true);
+	vb->set_custom_minimum_size(Size2(120 * EDSCALE, 80 * EDSCALE));
 	vb->add_theme_constant_override("separation", 6 * EDSCALE);
-	edit_vsplit->add_child(vb);
+	edit_hsplit->add_child(vb);
 
 	Label *tl_title = memnew(Label(String::utf8("Multi-Track Cinema Timeline (V1 Video • V2 Titles • A1 Voiceover • A2 Music/SFX)")));
 	tl_title->set_theme_type_variation("HeaderSmall");
@@ -853,6 +934,64 @@ void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
 	media_file_dialog->add_filter("*.wav,*.mp3,*.ogg,*.flac", "Audio Clips");
 	media_file_dialog->connect("file_selected", callable_mp(this, &BoluCinemaEditorPlugin::_on_media_file_selected));
 	vb->add_child(media_file_dialog);
+
+	// Right Pane: In-Editor Cinema Video Preview Monitor (Video + Mixed Voiceover + Color Grade)
+	VBoxContainer *mon_vb = memnew(VBoxContainer);
+	mon_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	mon_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	mon_vb->set_clip_contents(true);
+	mon_vb->set_custom_minimum_size(Size2(140 * EDSCALE, 100 * EDSCALE));
+	mon_vb->add_theme_constant_override("separation", 6 * EDSCALE);
+	edit_hsplit->add_child(mon_vb);
+
+	Label *mon_title = memnew(Label(String::utf8("Cinema Video Preview Monitor (Video • Voiceover • Color)")));
+	mon_title->set_theme_type_variation("HeaderSmall");
+	mon_title->set_clip_text(true);
+	mon_vb->add_child(mon_title);
+
+	preview_rect = memnew(TextureRect);
+	preview_rect->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	preview_rect->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	preview_rect->set_expand_mode(TextureRect::EXPAND_IGNORE_SIZE);
+	preview_rect->set_stretch_mode(TextureRect::STRETCH_KEEP_ASPECT_CENTERED);
+	preview_rect->set_custom_minimum_size(Size2(140 * EDSCALE, 100 * EDSCALE));
+	preview_rect->set_clip_contents(true);
+	mon_vb->add_child(preview_rect);
+
+	preview_info_label = memnew(Label(String::utf8("No video loaded — Record a scene, load a V1 clip, or click Render & Export.")));
+	preview_info_label->set_clip_text(true);
+	mon_vb->add_child(preview_info_label);
+
+	preview_scrub_slider = memnew(HSlider);
+	preview_scrub_slider->set_min(0);
+	preview_scrub_slider->set_max(0);
+	preview_scrub_slider->set_step(1);
+	preview_scrub_slider->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	preview_scrub_slider->connect("value_changed", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_scrub));
+	mon_vb->add_child(preview_scrub_slider);
+
+	HBoxContainer *mon_bar = memnew(HBoxContainer);
+	mon_vb->add_child(_wrap_hscroll(mon_bar, 38 * EDSCALE));
+
+	preview_play_btn = memnew(Button(String::utf8("▶ Play")));
+	preview_play_btn->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_play_pause));
+	mon_bar->add_child(preview_play_btn);
+
+	Button *btn_pstop = memnew(Button(String::utf8("■ Stop")));
+	btn_pstop->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_stop));
+	mon_bar->add_child(btn_pstop);
+
+	Button *btn_pload = memnew(Button("Load V1 Clip"));
+	btn_pload->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_load_selected));
+	mon_bar->add_child(btn_pload);
+
+	Button *btn_pgrade = memnew(Button("Preview Grade"));
+	btn_pgrade->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_apply_color_grade));
+	mon_bar->add_child(btn_pgrade);
+
+	Button *btn_popen = memnew(Button("Open External"));
+	btn_popen->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_open_external));
+	mon_bar->add_child(btn_popen);
 }
 
 void BoluCinemaEditorPlugin::_on_record_scene_video() {
@@ -961,6 +1100,7 @@ void BoluCinemaEditorPlugin::_on_record_scene_video() {
 		EditorFileSystem::get_singleton()->scan();
 	}
 	_log(String::utf8("[color=#6ee7b7]✔ Recorded & added to V1 Timeline:[/color] ") + out_mp4 + (use_vo ? " (with Voiceover overlay)" : ""));
+	_load_preview_video(out_mp4);
 }
 
 void BoluCinemaEditorPlugin::_refresh_timeline_tree() {
@@ -1091,6 +1231,288 @@ void BoluCinemaEditorPlugin::_on_clear_timeline() {
 }
 
 // ============================================================================
+// IN-EDITOR CINEMA VIDEO PREVIEW MONITOR
+// ============================================================================
+
+void BoluCinemaEditorPlugin::_load_preview_image(const String &p_img_path, const String &p_label) {
+	_on_preview_stop();
+	preview_frame_paths.clear();
+	preview_audio_wav = "";
+	preview_source_video = p_img_path;
+	if (!FileAccess::exists(p_img_path)) {
+		return;
+	}
+	Ref<Image> img = Image::load_from_file(p_img_path);
+	if (img.is_valid() && !img->is_empty() && preview_rect) {
+		Ref<ImageTexture> tex = ImageTexture::create_from_image(img);
+		preview_rect->set_texture(tex);
+		preview_scrub_slider->set_min(0);
+		preview_scrub_slider->set_max(0);
+		preview_scrub_slider->set_value_no_signal(0);
+		if (preview_info_label) {
+			preview_info_label->set_text(p_label.is_empty() ? p_img_path.get_file() : p_label);
+		}
+	}
+}
+
+void BoluCinemaEditorPlugin::_load_preview_video(const String &p_video_path) {
+	if (!FileAccess::exists(p_video_path)) {
+		_log("[color=#f0c36d]Preview video not found:[/color] " + p_video_path);
+		return;
+	}
+	_on_preview_stop();
+	preview_source_video = p_video_path;
+	preview_frame_paths.clear();
+	preview_audio_wav = "";
+	preview_frame_idx = 0;
+
+	const String cache_dir = _ensure_cinema_subdir(".preview_cache");
+	// Remove previous cached preview frames & audio
+	Ref<DirAccess> da = DirAccess::open(cache_dir);
+	if (da.is_valid()) {
+		da->list_dir_begin();
+		String f = da->get_next();
+		while (!f.is_empty()) {
+			if (!da->current_is_dir() && (f.ends_with(".jpg") || f.ends_with(".wav"))) {
+				da->remove(f);
+			}
+			f = da->get_next();
+		}
+		da->list_dir_end();
+	}
+
+	// Extract 10 FPS scaled JPEG frames for smooth in-editor playback + scrubbing
+	const String frame_pattern = cache_dir.path_join("frame_%04d.jpg");
+	List<String> vf_args;
+	vf_args.push_back("-y");
+	vf_args.push_back("-i");
+	vf_args.push_back(p_video_path);
+	vf_args.push_back("-vf");
+	vf_args.push_back("fps=10,scale=640:-2");
+	vf_args.push_back("-q:v");
+	vf_args.push_back("4");
+	vf_args.push_back(frame_pattern);
+	String vf_out;
+	int vf_code = 0;
+	OS::get_singleton()->execute(_resolve_ffmpeg(), vf_args, &vf_out, &vf_code, true);
+
+	// Collect sorted frames
+	Vector<String> names;
+	Ref<DirAccess> da2 = DirAccess::open(cache_dir);
+	if (da2.is_valid()) {
+		da2->list_dir_begin();
+		String f = da2->get_next();
+		while (!f.is_empty()) {
+			if (!da2->current_is_dir() && f.begins_with("frame_") && f.ends_with(".jpg")) {
+				names.push_back(f);
+			}
+			f = da2->get_next();
+		}
+		da2->list_dir_end();
+	}
+	names.sort();
+	for (const String &n : names) {
+		preview_frame_paths.push_back(cache_dir.path_join(n));
+	}
+
+	// Extract mixed audio WAV track for synchronized monitor playback
+	if (_media_has_audio(p_video_path)) {
+		String wav_path = cache_dir.path_join("preview_audio.wav");
+		List<String> af_args;
+		af_args.push_back("-y");
+		af_args.push_back("-i");
+		af_args.push_back(p_video_path);
+		af_args.push_back("-vn");
+		af_args.push_back("-ac");
+		af_args.push_back("2");
+		af_args.push_back("-ar");
+		af_args.push_back("44100");
+		af_args.push_back(wav_path);
+		String af_out;
+		int af_code = 0;
+		OS::get_singleton()->execute(_resolve_ffmpeg(), af_args, &af_out, &af_code, true);
+		if (af_code == 0 && FileAccess::exists(wav_path)) {
+			preview_audio_wav = wav_path;
+		}
+	}
+
+	if (preview_frame_paths.is_empty()) {
+		if (preview_info_label) {
+			preview_info_label->set_text("Preview extract failed for " + p_video_path.get_file());
+		}
+		return;
+	}
+
+	if (preview_scrub_slider) {
+		preview_scrub_slider->set_min(0);
+		preview_scrub_slider->set_max(preview_frame_paths.size() - 1);
+		preview_scrub_slider->set_value_no_signal(0);
+	}
+	_show_preview_frame(0);
+}
+
+void BoluCinemaEditorPlugin::_show_preview_frame(int p_idx) {
+	if (preview_frame_paths.is_empty() || !preview_rect) {
+		return;
+	}
+	preview_frame_idx = CLAMP(p_idx, 0, preview_frame_paths.size() - 1);
+	Ref<Image> img = Image::load_from_file(preview_frame_paths[preview_frame_idx]);
+	if (img.is_valid() && !img->is_empty()) {
+		Ref<ImageTexture> tex = ImageTexture::create_from_image(img);
+		preview_rect->set_texture(tex);
+	}
+	if (preview_info_label) {
+		double cur_s = double(preview_frame_idx) * 0.1;
+		double tot_s = double(preview_frame_paths.size()) * 0.1;
+		preview_info_label->set_text(vformat("%s  |  %.1fs / %.1fs%s",
+				preview_source_video.get_file(), cur_s, tot_s,
+				preview_audio_wav.is_empty() ? " (No Audio)" : " (Audio Ready)"));
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_preview_play_pause() {
+	if (preview_frame_paths.is_empty()) {
+		_on_preview_load_selected();
+		if (preview_frame_paths.is_empty()) {
+			return;
+		}
+	}
+	preview_playing = !preview_playing;
+	if (preview_playing) {
+		if (preview_frame_idx >= preview_frame_paths.size() - 1) {
+			preview_frame_idx = 0;
+		}
+		if (preview_play_btn) {
+			preview_play_btn->set_text(String::utf8("⏸ Pause"));
+		}
+		if (preview_timer) {
+			preview_timer->start();
+		}
+		if (!preview_audio_wav.is_empty() && FileAccess::exists(preview_audio_wav) && preview_audio_player) {
+			Ref<AudioStreamWAV> wav = AudioStreamWAV::load_from_file(preview_audio_wav, Dictionary());
+			if (wav.is_valid()) {
+				preview_audio_player->set_stream(wav);
+				preview_audio_player->play(double(preview_frame_idx) * 0.1);
+			}
+		}
+	} else {
+		if (preview_play_btn) {
+			preview_play_btn->set_text(String::utf8("▶ Play"));
+		}
+		if (preview_timer) {
+			preview_timer->stop();
+		}
+		if (preview_audio_player) {
+			preview_audio_player->stop();
+		}
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_preview_stop() {
+	preview_playing = false;
+	if (preview_play_btn) {
+		preview_play_btn->set_text(String::utf8("▶ Play"));
+	}
+	if (preview_timer) {
+		preview_timer->stop();
+	}
+	if (preview_audio_player) {
+		preview_audio_player->stop();
+	}
+	preview_frame_idx = 0;
+	if (preview_scrub_slider) {
+		preview_scrub_slider->set_value_no_signal(0);
+	}
+	if (!preview_frame_paths.is_empty()) {
+		_show_preview_frame(0);
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_preview_timer_tick() {
+	if (!preview_playing || preview_frame_paths.is_empty()) {
+		return;
+	}
+	int next_idx = preview_frame_idx + 1;
+	if (next_idx >= preview_frame_paths.size()) {
+		_on_preview_stop();
+		return;
+	}
+	_show_preview_frame(next_idx);
+	if (preview_scrub_slider) {
+		preview_scrub_slider->set_value_no_signal(next_idx);
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_preview_scrub(double p_val) {
+	int idx = int(p_val);
+	_show_preview_frame(idx);
+	if (preview_playing && preview_audio_player && !preview_audio_wav.is_empty()) {
+		preview_audio_player->seek(double(idx) * 0.1);
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_preview_load_selected() {
+	TreeItem *sel = timeline_tree ? timeline_tree->get_selected() : nullptr;
+	if (sel) {
+		int idx = int(sel->get_metadata(0));
+		if (idx >= 0 && idx < timeline_clips.size() && timeline_clips[idx].track == "V1 Video") {
+			_load_preview_video(timeline_clips[idx].file_path);
+			return;
+		}
+	}
+	for (int i = timeline_clips.size() - 1; i >= 0; i--) {
+		if (timeline_clips[i].track == "V1 Video" && FileAccess::exists(timeline_clips[i].file_path)) {
+			_load_preview_video(timeline_clips[i].file_path);
+			return;
+		}
+	}
+	_log(String::utf8("[color=#f0c36d]No V1 Video clip on timeline yet — record a scene or click + Video Clip (V1).[/color]"));
+}
+
+void BoluCinemaEditorPlugin::_on_preview_apply_color_grade() {
+	if (preview_frame_paths.is_empty()) {
+		_on_preview_load_selected();
+		if (preview_frame_paths.is_empty()) {
+			return;
+		}
+	}
+	_on_preview_stop();
+	const String src = preview_frame_paths[CLAMP(preview_frame_idx, 0, preview_frame_paths.size() - 1)];
+	const String graded_jpg = _ensure_cinema_subdir(".preview_cache").path_join("graded_preview.jpg");
+
+	List<String> args;
+	args.push_back("-y");
+	args.push_back("-i");
+	args.push_back(src);
+	args.push_back("-vf");
+	args.push_back(_build_ffmpeg_color_filter());
+	args.push_back(graded_jpg);
+
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute(_resolve_ffmpeg(), args, &out, &code, true);
+	if (code == 0 && FileAccess::exists(graded_jpg)) {
+		Ref<Image> img = Image::load_from_file(graded_jpg);
+		if (img.is_valid() && !img->is_empty() && preview_rect) {
+			preview_rect->set_texture(ImageTexture::create_from_image(img));
+			if (preview_info_label) {
+				preview_info_label->set_text("Color Grade Preview: " + preview_source_video.get_file());
+			}
+			if (studio_tabs) {
+				studio_tabs->set_current_tab(1);
+			}
+			_log(String::utf8("[color=#6ee7b7]✔ Live Color Grade applied to Video Preview Monitor.[/color]"));
+		}
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_preview_open_external() {
+	if (!preview_source_video.is_empty() && FileAccess::exists(preview_source_video)) {
+		OS::get_singleton()->shell_open("file://" + preview_source_video);
+	}
+}
+
+// ============================================================================
 // TAB 3: COLOR GRADING (DaVinci Resolve Color-inspired)
 // ============================================================================
 
@@ -1160,6 +1582,11 @@ void BoluCinemaEditorPlugin::_build_color_tab(TabContainer *p_tabs) {
 	grade_summary_label = memnew(Label);
 	grade_summary_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	vb->add_child(grade_summary_label);
+
+	Button *btn_preview_grade = memnew(Button("Preview Color Grade on Video Monitor"));
+	btn_preview_grade->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_apply_color_grade));
+	vb->add_child(btn_preview_grade);
+
 	_update_grade_summary();
 }
 
@@ -1730,6 +2157,10 @@ void BoluCinemaEditorPlugin::_on_render_export_cinema() {
 		EditorFileSystem::get_singleton()->scan();
 	}
 	_log(String::utf8("[color=#6ee7b7]✔ Final Cinema MP4 exported:[/color] ") + out_path);
+	_load_preview_video(out_path);
+	if (studio_tabs) {
+		studio_tabs->set_current_tab(1);
+	}
 }
 
 void BoluCinemaEditorPlugin::_on_open_exports_folder() {
@@ -1853,6 +2284,16 @@ BoluCinemaEditorPlugin::BoluCinemaEditorPlugin() {
 	cinema_log->set_custom_minimum_size(Size2(0, 64 * EDSCALE));
 	cinema_log->append_text(String::utf8("[color=#bd8b50]Bólú Cinema Studio ready.[/color] Drag any divider up/down or left/right to make middle frames smaller or bigger. Write your story in Tab 1 and click [b]Imprint to Scene[/b], record voiceover in Tab 4, color grade in Tab 3, and export final MP4 below.\n"));
 	bottom_drawer->add_child(cinema_log);
+
+	preview_timer = memnew(Timer);
+	preview_timer->set_wait_time(0.1);
+	preview_timer->set_one_shot(false);
+	preview_timer->connect("timeout", callable_mp(this, &BoluCinemaEditorPlugin::_on_preview_timer_tick));
+	cinema_root->add_child(preview_timer);
+
+	preview_audio_player = memnew(AudioStreamPlayer);
+	preview_audio_player->set_bus(SNAME("Master"));
+	cinema_root->add_child(preview_audio_player);
 
 	EditorNode::get_singleton()->get_editor_main_screen()->get_control()->add_child(cinema_root);
 	cinema_root->hide();

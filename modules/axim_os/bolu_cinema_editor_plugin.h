@@ -21,6 +21,8 @@ class RichTextLabel;
 class SpinBox;
 class TabContainer;
 class TextEdit;
+class TextureRect;
+class Timer;
 class Tree;
 class VBoxContainer;
 class VSplitContainer;
@@ -64,6 +66,7 @@ private:
 	VSplitContainer *main_vsplit = nullptr;
 	HSplitContainer *story_hsplit = nullptr;
 	VSplitContainer *edit_vsplit = nullptr;
+	HSplitContainer *edit_hsplit = nullptr;
 	VSplitContainer *sound_vsplit = nullptr;
 	VBoxContainer *bottom_drawer = nullptr;
 	TabContainer *studio_tabs = nullptr;
@@ -90,6 +93,19 @@ private:
 	OptionButton *clip_trans_option = nullptr;
 	EditorFileDialog *media_file_dialog = nullptr;
 	String pending_add_track;
+
+	// --- In-Editor Cinema Video Preview Monitor ---
+	TextureRect *preview_rect = nullptr;
+	Label *preview_info_label = nullptr;
+	HSlider *preview_scrub_slider = nullptr;
+	Button *preview_play_btn = nullptr;
+	Timer *preview_timer = nullptr;
+	AudioStreamPlayer *preview_audio_player = nullptr;
+	Vector<String> preview_frame_paths;
+	String preview_source_video;
+	String preview_audio_wav;
+	int preview_frame_idx = 0;
+	bool preview_playing = false;
 
 	// --- Tab 3: Color Grading (DaVinci Resolve Color-inspired) ---
 	OptionButton *lut_preset_option = nullptr;
@@ -152,6 +168,18 @@ private:
 	void _on_move_clip_down();
 	void _on_remove_clip();
 	void _on_clear_timeline();
+
+	// Video Preview Monitor
+	void _load_preview_image(const String &p_img_path, const String &p_label = String());
+	void _load_preview_video(const String &p_video_path);
+	void _show_preview_frame(int p_idx);
+	void _on_preview_play_pause();
+	void _on_preview_stop();
+	void _on_preview_timer_tick();
+	void _on_preview_scrub(double p_val);
+	void _on_preview_load_selected();
+	void _on_preview_apply_color_grade();
+	void _on_preview_open_external();
 
 	// Color Grading
 	void _build_color_tab(TabContainer *p_tabs);

@@ -10,6 +10,7 @@
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "editor/file_system/editor_file_system.h"
+#include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
@@ -24,6 +25,12 @@
 #include "servers/display/display_server.h"
 
 String BoluMCPEditorPlugin::_resolve_mcp_dir() const {
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/mcp/server_path")) {
+		String custom = String(EditorSettings::get_singleton()->get_setting("bolu/mcp/server_path")).strip_edges();
+		if (!custom.is_empty() && FileAccess::exists(custom)) {
+			return custom.get_base_dir();
+		}
+	}
 	const String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
 	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
 
@@ -60,6 +67,82 @@ void BoluMCPEditorPlugin::_append_log(const String &p_line) {
 	}
 	output_log->append_text(p_line + "\n");
 	output_log->scroll_to_line(output_log->get_line_count() - 1);
+}
+
+void BoluMCPEditorPlugin::_load_settings_from_editor() {
+	EditorSettings *es = EditorSettings::get_singleton();
+	if (!es) {
+		return;
+	}
+	if (es->has_setting("bolu/mcp/provider")) {
+		String prov = es->get_setting("bolu/mcp/provider");
+		if (prov == "OpenAI") {
+			provider_option->select(1);
+		} else if (prov == "OpenRouter") {
+			provider_option->select(2);
+		} else if (prov == "Google Gemini") {
+			provider_option->select(3);
+		} else if (prov == "Custom") {
+			provider_option->select(4);
+		} else {
+			provider_option->select(0);
+		}
+	}
+	if (es->has_setting("bolu/mcp/base_url")) {
+		String url = String(es->get_setting("bolu/mcp/base_url")).strip_edges();
+		if (!url.is_empty()) {
+			base_url_edit->set_text(url);
+		}
+	}
+	if (es->has_setting("bolu/mcp/model")) {
+		String m = String(es->get_setting("bolu/mcp/model")).strip_edges();
+		if (!m.is_empty()) {
+			model_edit->set_text(m);
+		}
+	}
+	if (es->has_setting("bolu/mcp/api_key")) {
+		api_key_edit->set_text(String(es->get_setting("bolu/mcp/api_key")));
+	}
+}
+
+void BoluMCPEditorPlugin::_save_settings_to_editor() {
+	EditorSettings *es = EditorSettings::get_singleton();
+	if (!es) {
+		return;
+	}
+	const char *prov_names[] = { "Ollama (Local)", "OpenAI", "OpenRouter", "Google Gemini", "Custom" };
+	int pidx = CLAMP(provider_option->get_selected(), 0, 4);
+	es->set_setting("bolu/mcp/provider", String(prov_names[pidx]));
+	es->set_setting("bolu/mcp/base_url", base_url_edit->get_text().strip_edges());
+	es->set_setting("bolu/mcp/model", model_edit->get_text().strip_edges());
+	es->set_setting("bolu/mcp/api_key", api_key_edit->get_text().strip_edges());
+	es->save();
+}
+
+void BoluMCPEditorPlugin::_on_save_settings_pressed() {
+	_save_settings_to_editor();
+	_append_log(String::utf8("[color=#6ee7b7]✔ Saved MCP Connector settings to Editor Settings → Bolu → Mcp.[/color]"));
+}
+
+void BoluMCPEditorPlugin::_on_test_connection_pressed() {
+	_save_settings_to_editor();
+	const String mcp_dir = _resolve_mcp_dir();
+	if (mcp_dir.is_empty()) {
+		_append_log("[color=#ff6b6b]Error: bolu_mcp/server.py not found.[/color]");
+		return;
+	}
+	OS::get_singleton()->set_environment("BYOM_BASE_URL", base_url_edit->get_text().strip_edges());
+	OS::get_singleton()->set_environment("BYOM_MODEL", model_edit->get_text().strip_edges());
+	OS::get_singleton()->set_environment("BYOM_API_KEY", api_key_edit->get_text().strip_edges());
+
+	_append_log(String::utf8("[color=#bd8b50]▶ Testing Bolu MCP Server & AI Connector...[/color]"));
+	List<String> args;
+	args.push_back(mcp_dir.path_join("byom_agent.py"));
+	args.push_back("--test");
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute(_resolve_python_bin(), args, &out, &code, true);
+	_append_log(out.strip_edges());
 }
 
 void BoluMCPEditorPlugin::_on_provider_selected(int p_index) {
@@ -101,6 +184,7 @@ void BoluMCPEditorPlugin::_on_run_ai_pressed() {
 	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
 	const String agent_script = mcp_dir.path_join("byom_agent.py");
 
+	_save_settings_to_editor();
 	OS::get_singleton()->set_environment("BYOM_BASE_URL", base_url_edit->get_text().strip_edges());
 	OS::get_singleton()->set_environment("BYOM_MODEL", model_edit->get_text().strip_edges());
 	OS::get_singleton()->set_environment("BYOM_API_KEY", api_key_edit->get_text().strip_edges());
@@ -241,6 +325,7 @@ BoluMCPEditorPlugin::BoluMCPEditorPlugin() {
 	provider_option->add_item("OpenAI (GPT-4o / o3)", 1);
 	provider_option->add_item("OpenRouter (Claude / Multi)", 2);
 	provider_option->add_item("Google Gemini", 3);
+	provider_option->add_item("Custom OpenAI-Compatible", 4);
 	provider_option->connect("item_selected", callable_mp(this, &BoluMCPEditorPlugin::_on_provider_selected));
 	dock_root->add_child(provider_option);
 
@@ -258,6 +343,21 @@ BoluMCPEditorPlugin::BoluMCPEditorPlugin() {
 	api_key_edit->set_placeholder("API Key (optional for local Ollama)");
 	api_key_edit->set_secret(true);
 	dock_root->add_child(api_key_edit);
+
+	_load_settings_from_editor();
+
+	HBoxContainer *conn_row = memnew(HBoxContainer);
+	dock_root->add_child(conn_row);
+
+	save_settings_btn = memnew(Button("Save Settings"));
+	save_settings_btn->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	save_settings_btn->connect("pressed", callable_mp(this, &BoluMCPEditorPlugin::_on_save_settings_pressed));
+	conn_row->add_child(save_settings_btn);
+
+	test_conn_btn = memnew(Button("Test MCP / AI"));
+	test_conn_btn->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	test_conn_btn->connect("pressed", callable_mp(this, &BoluMCPEditorPlugin::_on_test_connection_pressed));
+	conn_row->add_child(test_conn_btn);
 
 	Label *prompt_lbl = memnew(Label);
 	prompt_lbl->set_text("Describe Scene / Render Request:");

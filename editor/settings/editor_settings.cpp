@@ -1187,6 +1187,17 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 #endif
 	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_ENUM, "project_manager/default_renderer", default_renderer, "forward_plus,mobile,gl_compatibility")
 
+	// Bolu Engine: AI / MCP Connector & Cinema Studio Settings
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_ENUM, "bolu/mcp/provider", "Ollama (Local)", "Ollama (Local),OpenAI,OpenRouter,Google Gemini,Custom")
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_NONE, "bolu/mcp/base_url", "http://localhost:11434/v1", "")
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_NONE, "bolu/mcp/model", "qwen2.5:7b", "")
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_PASSWORD, "bolu/mcp/api_key", "", "")
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_GLOBAL_FILE, "bolu/mcp/server_path", "", "")
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_GLOBAL_FILE, "bolu/cinema/ffmpeg_path", "", "")
+	EDITOR_SETTING_BASIC(Variant::STRING, PROPERTY_HINT_ENUM, "bolu/cinema/default_resolution", "1280x720", "1280x720,1920x1080,1080x1920")
+	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_ENUM, "bolu/cinema/default_fps", 30, "24:24,30:30,60:60")
+	EDITOR_SETTING_BASIC(Variant::BOOL, PROPERTY_HINT_NONE, "bolu/cinema/auto_overlay_voiceover", true, "")
+
 #undef EDITOR_SETTING
 #undef EDITOR_SETTING_BASIC
 #undef EDITOR_SETTING_USAGE
