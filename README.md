@@ -91,7 +91,21 @@ python3 -m SCons platform=macos target=editor vulkan=no metal=no accesskit=no an
 python3 -m SCons platform=linuxbsd target=editor -j$(nproc)
 ```
 
-### 3. Run the Verification Suite
+### 3. Package & Install Standalone Desktop App (No IDE Required)
+
+Bolu ships with its own full 2D & 3D visual editor (3D viewport, Scene tree, FileSystem, Property Inspector, Script & Shader editors) so users can install and launch it anytime without Antigravity or a terminal:
+
+```bash
+# macOS: build Bolu.app, create dist/Bolu-0.1.0-macos-arm64.dmg, and install to /Applications/Bolu.app
+./tools/package_macos_app.sh
+
+# Launch directly from Applications or Spotlight, or open a project in the editor:
+open -a /Applications/Bolu.app
+```
+
+For **Windows (`.exe` ZIP)**, **macOS (`.dmg`)**, and **Linux (`.tar.gz` + `.desktop`)** releases, push a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) or trigger `.github/workflows/bolu_release.yml` in GitHub Actions.
+
+### 4. Run the Verification Suite
 
 ```bash
 # Run Rust security gate & NPC memory unit tests

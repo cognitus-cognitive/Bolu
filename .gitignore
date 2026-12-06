@@ -224,7 +224,7 @@ xcuserdata/
 *.xcscmblueprint
 *.xccheckout
 *.xcodeproj/*
-!misc/misc/dist/apple_embedded_xcode/godot.xcodeproj/project.pbxproj
+!misc/misc//dist/apple_embedded_xcode/godot.xcodeproj/project.pbxproj
 
 # Zed
 .zed/
@@ -399,3 +399,4 @@ $RECYCLE.BIN/
 *.msp
 *.lnk
 *.generated.props
+/dist/
