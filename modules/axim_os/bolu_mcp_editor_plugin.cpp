@@ -19,6 +19,7 @@
 #include "scene/gui/rich_text_label.h"
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/separator.h"
+#include "scene/gui/split_container.h"
 #include "scene/gui/text_edit.h"
 #include "servers/display/display_server.h"
 
@@ -192,11 +193,18 @@ void BoluMCPEditorPlugin::_bind_methods() {
 }
 
 BoluMCPEditorPlugin::BoluMCPEditorPlugin() {
+	dock_scroll = memnew(ScrollContainer);
+	dock_scroll->set_name("Bolu AI / MCP");
+	dock_scroll->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	dock_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	dock_scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+	dock_scroll->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+
 	dock_root = memnew(VBoxContainer);
-	dock_root->set_name("Bolu AI / MCP");
 	dock_root->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	dock_root->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	dock_root->add_theme_constant_override("separation", 6 * EDSCALE);
+	dock_scroll->add_child(dock_root);
 
 	Label *title = memnew(Label);
 	title->set_text("Bólú AI & MCP Render Studio");
@@ -287,13 +295,14 @@ BoluMCPEditorPlugin::BoluMCPEditorPlugin() {
 	output_log->append_text("[color=#bd8b50]Bólú AI / MCP Dock ready.[/color] Connect any model or click [b]Quick AXIM-OS GPU Render[/b].\n");
 	dock_root->add_child(output_log);
 
-	add_control_to_dock(DOCK_SLOT_RIGHT_UL, dock_root);
+	add_control_to_dock(DOCK_SLOT_RIGHT_UL, dock_scroll);
 }
 
 BoluMCPEditorPlugin::~BoluMCPEditorPlugin() {
-	if (dock_root) {
-		remove_control_from_docks(dock_root);
-		memdelete(dock_root);
+	if (dock_scroll) {
+		remove_control_from_docks(dock_scroll);
+		memdelete(dock_scroll);
+		dock_scroll = nullptr;
 		dock_root = nullptr;
 	}
 }

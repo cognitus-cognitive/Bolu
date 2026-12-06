@@ -136,6 +136,32 @@ void BoluCinemaEditorPlugin::_ensure_audio_buses() {
 	}
 }
 
+// Helper: wrap any wide horizontal bar in a smooth left/right ScrollContainer for small PC screens
+static ScrollContainer *_wrap_hscroll(Control *p_bar, float p_min_height) {
+	ScrollContainer *sc = memnew(ScrollContainer);
+	sc->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	sc->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+	sc->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	sc->set_custom_minimum_size(Size2(0, p_min_height));
+	p_bar->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	sc->add_child(p_bar);
+	return sc;
+}
+
+// Helper: wrap any panel in a full 2D (up/down + left/right) ScrollContainer for small PC screens
+static ScrollContainer *_wrap_hvscroll(Control *p_panel, const String &p_name = String()) {
+	ScrollContainer *sc = memnew(ScrollContainer);
+	if (!p_name.is_empty()) {
+		sc->set_name(p_name);
+	}
+	sc->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	sc->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	sc->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+	sc->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_AUTO);
+	sc->add_child(p_panel);
+	return sc;
+}
+
 // ============================================================================
 // TAB 1: STORY & STORYBOARD (Trelby-inspired)
 // ============================================================================
@@ -145,21 +171,23 @@ void BoluCinemaEditorPlugin::_build_story_tab(TabContainer *p_tabs) {
 	split->set_name("1. Story & Storyboard");
 	split->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	split->set_dragger_visibility(SplitContainer::DRAGGER_VISIBLE);
 	p_tabs->add_child(split);
 
 	// Left: Screenplay Script Frame
 	VBoxContainer *left_vb = memnew(VBoxContainer);
 	left_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	left_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	left_vb->set_custom_minimum_size(Size2(420 * EDSCALE, 0));
+	left_vb->set_custom_minimum_size(Size2(160 * EDSCALE, 120 * EDSCALE));
 	split->add_child(left_vb);
 
 	Label *script_title = memnew(Label("Screenplay Script Frame (Fountain / Trelby Workflow)"));
 	script_title->set_theme_type_variation("HeaderSmall");
+	script_title->set_clip_text(true);
 	left_vb->add_child(script_title);
 
 	HBoxContainer *el_bar = memnew(HBoxContainer);
-	left_vb->add_child(el_bar);
+	left_vb->add_child(_wrap_hscroll(el_bar, 38 * EDSCALE));
 
 	Button *btn_scene = memnew(Button("+ Scene"));
 	btn_scene->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_insert_script_block).bind("\nINT. LOCATION - DAY\n"));
@@ -203,14 +231,16 @@ void BoluCinemaEditorPlugin::_build_story_tab(TabContainer *p_tabs) {
 	VBoxContainer *right_vb = memnew(VBoxContainer);
 	right_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	right_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	right_vb->set_custom_minimum_size(Size2(160 * EDSCALE, 120 * EDSCALE));
 	split->add_child(right_vb);
 
 	Label *board_title = memnew(Label("Visual Storyboard & Scene Imprint"));
 	board_title->set_theme_type_variation("HeaderSmall");
+	board_title->set_clip_text(true);
 	right_vb->add_child(board_title);
 
 	HBoxContainer *imprint_bar = memnew(HBoxContainer);
-	right_vb->add_child(imprint_bar);
+	right_vb->add_child(_wrap_hscroll(imprint_bar, 38 * EDSCALE));
 
 	Button *btn_parse = memnew(Button("Parse Storyboard"));
 	btn_parse->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_parse_script_to_shots));
@@ -576,20 +606,29 @@ void BoluCinemaEditorPlugin::_on_ai_imprint_mcp() {
 // ============================================================================
 
 void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
-	VBoxContainer *vb = memnew(VBoxContainer);
-	vb->set_name("2. Video Record & Edit");
-	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	vb->add_theme_constant_override("separation", 6 * EDSCALE);
-	p_tabs->add_child(vb);
+	// Draggable vertical split between Scene Video Recorder (top) and Multi-Track Timeline (bottom)
+	VSplitContainer *vsplit = memnew(VSplitContainer);
+	vsplit->set_name("2. Video Record & Edit");
+	vsplit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vsplit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vsplit->set_dragger_visibility(SplitContainer::DRAGGER_VISIBLE);
+	p_tabs->add_child(vsplit);
 
-	// Top: Real-Time Scene Video Recorder
+	// Top Pane: Real-Time Scene Video Recorder (scrollable H/V)
+	VBoxContainer *top_vb = memnew(VBoxContainer);
+	top_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	top_vb->add_theme_constant_override("separation", 6 * EDSCALE);
+	ScrollContainer *top_sc = _wrap_hvscroll(top_vb);
+	top_sc->set_custom_minimum_size(Size2(0, 78 * EDSCALE));
+	top_sc->set_v_size_flags(Control::SIZE_FILL);
+	vsplit->add_child(top_sc);
+
 	Label *rec_title = memnew(Label("Scene Video Recorder (Native MovieWriter + FFmpeg H.264)"));
 	rec_title->set_theme_type_variation("HeaderSmall");
-	vb->add_child(rec_title);
+	top_vb->add_child(rec_title);
 
 	HBoxContainer *rec_bar = memnew(HBoxContainer);
-	vb->add_child(rec_bar);
+	top_vb->add_child(rec_bar);
 
 	rec_res_option = memnew(OptionButton);
 	rec_res_option->add_item("1280x720 (HD)", 0);
@@ -626,15 +665,20 @@ void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
 	btn_rec->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_record_scene_video));
 	rec_bar->add_child(btn_rec);
 
-	vb->add_child(memnew(HSeparator));
+	// Bottom Pane: Multi-Track Non-Linear Video Timeline
+	VBoxContainer *vb = memnew(VBoxContainer);
+	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->add_theme_constant_override("separation", 6 * EDSCALE);
+	vsplit->add_child(vb);
 
-	// Middle: Multi-Track Non-Linear Video Timeline
 	Label *tl_title = memnew(Label("Multi-Track Cinema Timeline (V1 Video • V2 Titles • A1 Voiceover • A2 Music/SFX)"));
 	tl_title->set_theme_type_variation("HeaderSmall");
+	tl_title->set_clip_text(true);
 	vb->add_child(tl_title);
 
 	HBoxContainer *tl_bar = memnew(HBoxContainer);
-	vb->add_child(tl_bar);
+	vb->add_child(_wrap_hscroll(tl_bar, 38 * EDSCALE));
 
 	Button *btn_add_v = memnew(Button("+ Video Clip (V1)"));
 	btn_add_v->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_add_media_requested).bind("V1 Video"));
@@ -683,9 +727,9 @@ void BoluCinemaEditorPlugin::_build_edit_tab(TabContainer *p_tabs) {
 	timeline_tree->connect("item_selected", callable_mp(this, &BoluCinemaEditorPlugin::_on_timeline_selected));
 	vb->add_child(timeline_tree);
 
-	// Selected Clip Trim / Edit Inspector Bar
+	// Selected Clip Trim / Edit Inspector Bar (scrollable left/right on small screens)
 	HBoxContainer *edit_row = memnew(HBoxContainer);
-	vb->add_child(edit_row);
+	vb->add_child(_wrap_hscroll(edit_row, 40 * EDSCALE));
 
 	edit_row->add_child(memnew(Label("Trim In:")));
 	clip_trim_in_spin = memnew(SpinBox);
@@ -962,11 +1006,10 @@ void BoluCinemaEditorPlugin::_on_clear_timeline() {
 
 void BoluCinemaEditorPlugin::_build_color_tab(TabContainer *p_tabs) {
 	VBoxContainer *vb = memnew(VBoxContainer);
-	vb->set_name("3. Color Grade");
 	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	vb->add_theme_constant_override("separation", 8 * EDSCALE);
-	p_tabs->add_child(vb);
+	p_tabs->add_child(_wrap_hvscroll(vb, "3. Color Grade"));
 
 	Label *title = memnew(Label("DaVinci-Style Cinema Color Grading & LUT Looks"));
 	title->set_theme_type_variation("HeaderSmall");
@@ -1122,20 +1165,27 @@ String BoluCinemaEditorPlugin::_build_ffmpeg_color_filter() const {
 // ============================================================================
 
 void BoluCinemaEditorPlugin::_build_sound_tab(TabContainer *p_tabs) {
-	VBoxContainer *vb = memnew(VBoxContainer);
-	vb->set_name("4. Sound & Voiceover");
-	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	vb->add_theme_constant_override("separation", 8 * EDSCALE);
-	p_tabs->add_child(vb);
+	// Draggable vertical split between Voiceover Studio (top) and Multi-Track Mixer (bottom)
+	VSplitContainer *vsplit = memnew(VSplitContainer);
+	vsplit->set_name("4. Sound & Voiceover");
+	vsplit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vsplit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vsplit->set_dragger_visibility(SplitContainer::DRAGGER_VISIBLE);
+	p_tabs->add_child(vsplit);
+
+	VBoxContainer *vo_vb = memnew(VBoxContainer);
+	vo_vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vo_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vo_vb->add_theme_constant_override("separation", 6 * EDSCALE);
+	vsplit->add_child(_wrap_hvscroll(vo_vb));
 
 	// Voiceover Recorder
 	Label *vo_title = memnew(Label("Voiceover Microphone Studio (Record & Overlay onto Video / Scene)"));
 	vo_title->set_theme_type_variation("HeaderSmall");
-	vb->add_child(vo_title);
+	vo_vb->add_child(vo_title);
 
 	HBoxContainer *vo_bar = memnew(HBoxContainer);
-	vb->add_child(vo_bar);
+	vo_vb->add_child(_wrap_hscroll(vo_bar, 38 * EDSCALE));
 
 	vo_bar->add_child(memnew(Label("Take Name:")));
 	vo_take_name_edit = memnew(LineEdit);
@@ -1161,14 +1211,20 @@ void BoluCinemaEditorPlugin::_build_sound_tab(TabContainer *p_tabs) {
 	vo_bar->add_child(btn_overlay);
 
 	vo_status_label = memnew(Label("Mic Ready — Click Record Voiceover to capture live narration."));
-	vb->add_child(vo_status_label);
+	vo_vb->add_child(vo_status_label);
 
 	vo_takes_list = memnew(ItemList);
-	vo_takes_list->set_custom_minimum_size(Size2(0, 110 * EDSCALE));
+	vo_takes_list->set_custom_minimum_size(Size2(0, 90 * EDSCALE));
 	vo_takes_list->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	vb->add_child(vo_takes_list);
+	vo_takes_list->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vo_vb->add_child(vo_takes_list);
 
-	vb->add_child(memnew(HSeparator));
+	// Bottom Pane: Multi-Track Sound Mixer (scrollable H/V)
+	VBoxContainer *vb = memnew(VBoxContainer);
+	vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	vb->add_theme_constant_override("separation", 8 * EDSCALE);
+	vsplit->add_child(_wrap_hvscroll(vb));
 
 	// Multi-Track Sound Mixer (Ardour-inspired channel strips)
 	Label *mix_title = memnew(Label("Multi-Track Sound Mixer (Ardour / Fairlight Bus Console)"));
@@ -1521,9 +1577,9 @@ BoluCinemaEditorPlugin::BoluCinemaEditorPlugin() {
 	cinema_root->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	cinema_root->add_theme_constant_override("separation", 6 * EDSCALE);
 
-	// Top Studio Header
+	// Top Studio Header (scrollable horizontally on narrow screens)
 	HBoxContainer *header = memnew(HBoxContainer);
-	cinema_root->add_child(header);
+	cinema_root->add_child(_wrap_hscroll(header, 32 * EDSCALE));
 
 	Label *brand = memnew(Label("BÓLÚ CINEMA STUDIO  —  Story • Edit • Color • Sound • Deliver"));
 	brand->set_theme_type_variation("HeaderMedium");
@@ -1533,20 +1589,35 @@ BoluCinemaEditorPlugin::BoluCinemaEditorPlugin() {
 	header_status_label = memnew(Label("FFmpeg: " + _resolve_ffmpeg()));
 	header->add_child(header_status_label);
 
+	// Main Vertical Draggable Split: Top = 4 Studio Pages, Bottom = Deliver & Render Log
+	VSplitContainer *main_vsplit = memnew(VSplitContainer);
+	main_vsplit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	main_vsplit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	main_vsplit->set_dragger_visibility(SplitContainer::DRAGGER_VISIBLE);
+	cinema_root->add_child(main_vsplit);
+
 	// 4 Studio Pages
 	studio_tabs = memnew(TabContainer);
 	studio_tabs->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	studio_tabs->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	cinema_root->add_child(studio_tabs);
+	studio_tabs->set_custom_minimum_size(Size2(0, 220 * EDSCALE));
+	main_vsplit->add_child(studio_tabs);
 
 	_build_story_tab(studio_tabs);
 	_build_edit_tab(studio_tabs);
 	_build_color_tab(studio_tabs);
 	_build_sound_tab(studio_tabs);
 
-	// Bottom Deliver / Export Bar
+	// Bottom Drawer: Deliver / Export Bar + Cinema Console Log
+	VBoxContainer *bottom_drawer = memnew(VBoxContainer);
+	bottom_drawer->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	bottom_drawer->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	bottom_drawer->set_custom_minimum_size(Size2(0, 110 * EDSCALE));
+	bottom_drawer->add_theme_constant_override("separation", 4 * EDSCALE);
+	main_vsplit->add_child(bottom_drawer);
+
 	HBoxContainer *deliver_bar = memnew(HBoxContainer);
-	cinema_root->add_child(deliver_bar);
+	bottom_drawer->add_child(_wrap_hscroll(deliver_bar, 40 * EDSCALE));
 
 	deliver_bar->add_child(memnew(Label("Deliver Export:")));
 	export_path_edit = memnew(LineEdit);
@@ -1571,9 +1642,10 @@ BoluCinemaEditorPlugin::BoluCinemaEditorPlugin() {
 	cinema_log->set_use_bbcode(true);
 	cinema_log->set_scroll_follow(true);
 	cinema_log->set_selection_enabled(true);
-	cinema_log->set_custom_minimum_size(Size2(0, 95 * EDSCALE));
-	cinema_log->append_text("[color=#bd8b50]Bólú Cinema Studio ready.[/color] Write your story in Tab 1 and click [b]Imprint to Scene[/b], record voiceover in Tab 4, color grade in Tab 3, and export final MP4 below.\n");
-	cinema_root->add_child(cinema_log);
+	cinema_log->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	cinema_log->set_custom_minimum_size(Size2(0, 64 * EDSCALE));
+	cinema_log->append_text("[color=#bd8b50]Bólú Cinema Studio ready.[/color] Drag dividers up/down or left/right to resize any pane. Write your story in Tab 1 and click [b]Imprint to Scene[/b], record voiceover in Tab 4, color grade in Tab 3, and export final MP4 below.\n");
+	bottom_drawer->add_child(cinema_log);
 
 	EditorNode::get_singleton()->get_editor_main_screen()->get_control()->add_child(cinema_root);
 	cinema_root->hide();

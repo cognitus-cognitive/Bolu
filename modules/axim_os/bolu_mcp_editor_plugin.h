@@ -10,12 +10,14 @@ class Label;
 class LineEdit;
 class OptionButton;
 class RichTextLabel;
+class ScrollContainer;
 class TextEdit;
 class VBoxContainer;
 
 class BoluMCPEditorPlugin : public EditorPlugin {
 	GDCLASS(BoluMCPEditorPlugin, EditorPlugin);
 
+	ScrollContainer *dock_scroll = nullptr;
 	VBoxContainer *dock_root = nullptr;
 	Label *status_label = nullptr;
 	Label *mcp_path_label = nullptr;
