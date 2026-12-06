@@ -426,7 +426,65 @@ def tool_render_preview(args: Dict[str, Any]) -> Dict[str, Any]:
     proj_dir = Path(str(args["project_dir"])).expanduser().resolve()
     level_path = proj_dir / "assets" / "levels" / "level_01.ldtk.json"
     if not level_path.is_file():
-        return {"error": f"Level manifest not found at {level_path}"}
+        # Support 3D and standard Bolu (.tscn / project.godot) projects via native Bolu MovieWriter capture
+        if (proj_dir / "project.godot").is_file():
+            w = int(args.get("width", 1280))
+            h = int(args.get("height", 720))
+            out_dir = proj_dir / "cinema" / "renders"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            base_png = out_dir / "axim_mcp_preview.png"
+            status_info = _find_axim_runtime()
+            bolu_bin = status_info.get("bolu_editor_binary")
+            if not bolu_bin:
+                for cand in [
+                    Path(__file__).resolve().parent.parent.parent / "MacOS" / "Bolu",
+                    Path("/Applications/Bolu.app/Contents/MacOS/Bolu"),
+                ]:
+                    if cand.is_file():
+                        bolu_bin = str(cand)
+                        break
+            if not bolu_bin:
+                return {"error": f"Bolu binary not found to render 3D project at {proj_dir}"}
+            try:
+                proc = subprocess.run(
+                    [
+                        bolu_bin,
+                        "--path", str(proj_dir),
+                        "--write-movie", str(base_png),
+                        "--fixed-fps", "30",
+                        "--quit-after", "6",
+                        "--resolution", f"{w}x{h}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=45,
+                )
+            except Exception as exc:
+                return {"error": f"Failed to render 3D preview: {exc}"}
+
+            frames = sorted(out_dir.glob("axim_mcp_preview*.png"))
+            if not frames:
+                return {
+                    "error": "No preview PNG frame produced by Bolu MovieWriter",
+                    "exit_code": proc.returncode,
+                    "stderr": proc.stderr[-400:],
+                }
+            final_png = frames[-1]
+            # Clean up intermediate WAV/extra PNG frames, keeping the final preview
+            for extra in frames[:-1]:
+                extra.unlink(missing_ok=True)
+            wav_tmp = out_dir / "axim_mcp_preview.wav"
+            wav_tmp.unlink(missing_ok=True)
+            return {
+                "rendered": True,
+                "mode": "native-3d-moviewriter",
+                "preview_png": str(final_png),
+                "width": w,
+                "height": h,
+                "project_dir": str(proj_dir),
+                "cuda_used": False,
+            }
+        return {"error": f"Neither project.godot nor {level_path} found in {proj_dir}"}
 
     data = json.loads(level_path.read_text())
     lvl = data["levels"][0]

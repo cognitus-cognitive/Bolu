@@ -522,6 +522,12 @@ void AudioDriverCoreAudio::finish_input_device() {
 }
 
 Error AudioDriverCoreAudio::input_start() {
+	if (!input_unit) {
+		Error err = init_input_device();
+		if (err != OK) {
+			return err;
+		}
+	}
 	ERR_FAIL_NULL_V(input_unit, FAILED);
 
 	input_buffer_init(capture_buffer_frames);

@@ -12,6 +12,7 @@ class Button;
 class CheckBox;
 class EditorFileDialog;
 class HSlider;
+class HSplitContainer;
 class ItemList;
 class Label;
 class LineEdit;
@@ -22,6 +23,7 @@ class TabContainer;
 class TextEdit;
 class Tree;
 class VBoxContainer;
+class VSplitContainer;
 
 class BoluCinemaEditorPlugin : public EditorPlugin {
 	GDCLASS(BoluCinemaEditorPlugin, EditorPlugin);
@@ -59,6 +61,11 @@ public:
 private:
 	VBoxContainer *cinema_root = nullptr;
 	Label *header_status_label = nullptr;
+	VSplitContainer *main_vsplit = nullptr;
+	HSplitContainer *story_hsplit = nullptr;
+	VSplitContainer *edit_vsplit = nullptr;
+	VSplitContainer *sound_vsplit = nullptr;
+	VBoxContainer *bottom_drawer = nullptr;
 	TabContainer *studio_tabs = nullptr;
 	RichTextLabel *cinema_log = nullptr;
 
@@ -115,8 +122,12 @@ private:
 	void _log(const String &p_msg);
 	String _ensure_cinema_subdir(const String &p_sub) const;
 	String _resolve_ffmpeg() const;
+	String _resolve_ffprobe() const;
+	bool _media_has_audio(const String &p_path) const;
 	String _resolve_mcp_dir() const;
 	void _ensure_audio_buses();
+	void _on_layout_preset(int p_mode);
+	void _on_toggle_log_drawer();
 
 	// Storyboard & Imprint
 	void _build_story_tab(TabContainer *p_tabs);

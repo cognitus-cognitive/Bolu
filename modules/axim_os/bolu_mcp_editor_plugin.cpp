@@ -106,7 +106,7 @@ void BoluMCPEditorPlugin::_on_run_ai_pressed() {
 	OS::get_singleton()->set_environment("BYOM_API_KEY", api_key_edit->get_text().strip_edges());
 	OS::get_singleton()->set_environment("BOLU_PROJECT_DIR", proj_dir);
 
-	_append_log("[color=#bd8b50]▶ Running Bolu AI MCP Agent...[/color]");
+	_append_log(String::utf8("[color=#bd8b50]▶ Running Bolu AI MCP Agent...[/color]"));
 	_append_log("Model: " + model_edit->get_text().strip_edges() + " | Project: " + proj_dir);
 
 	List<String> args;
@@ -119,7 +119,7 @@ void BoluMCPEditorPlugin::_on_run_ai_pressed() {
 	if (err != OK || exit_code != 0) {
 		_append_log("[color=#ff6b6b]MCP Agent exited with code " + itos(exit_code) + ":[/color]\n" + output.strip_edges());
 	} else {
-		_append_log("[color=#6ee7b7]✔ AI MCP completed:[/color]\n" + output.strip_edges());
+		_append_log(String::utf8("[color=#6ee7b7]✔ AI MCP completed:[/color]\n") + output.strip_edges());
 		if (EditorFileSystem::get_singleton()) {
 			EditorFileSystem::get_singleton()->scan();
 		}
@@ -135,7 +135,7 @@ void BoluMCPEditorPlugin::_on_quick_render_pressed() {
 
 	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
 	const String server_script = mcp_dir.path_join("server.py");
-	_append_log("[color=#bd8b50]▶ Triggering AXIM-OS GPU Preview Render via Bolu MCP...[/color]");
+	_append_log(String::utf8("[color=#bd8b50]▶ Triggering AXIM-OS GPU Preview Render via Bolu MCP...[/color]"));
 
 	// Invoke bolu_render_preview directly via JSON-RPC over stdio to server.py
 	const String py_code =
@@ -162,7 +162,7 @@ void BoluMCPEditorPlugin::_on_quick_render_pressed() {
 	if (err != OK || exit_code != 0) {
 		_append_log("[color=#ff6b6b]Render failed (code " + itos(exit_code) + "):[/color]\n" + output.strip_edges());
 	} else {
-		_append_log("[color=#6ee7b7]✔ AXIM-OS MCP Render Response:[/color]\n" + output.strip_edges());
+		_append_log(String::utf8("[color=#6ee7b7]✔ AXIM-OS MCP Render Response:[/color]\n") + output.strip_edges());
 		if (EditorFileSystem::get_singleton()) {
 			EditorFileSystem::get_singleton()->scan();
 		}
@@ -186,7 +186,7 @@ void BoluMCPEditorPlugin::_on_copy_mcp_config_pressed() {
 	if (DisplayServer::get_singleton()) {
 		DisplayServer::get_singleton()->clipboard_set(config_json);
 	}
-	_append_log("[color=#6ee7b7]✔ Copied Bolu MCP Server JSON config to clipboard:[/color]\n" + config_json);
+	_append_log(String::utf8("[color=#6ee7b7]✔ Copied Bolu MCP Server JSON config to clipboard:[/color]\n") + config_json);
 }
 
 void BoluMCPEditorPlugin::_bind_methods() {
@@ -207,7 +207,7 @@ BoluMCPEditorPlugin::BoluMCPEditorPlugin() {
 	dock_scroll->add_child(dock_root);
 
 	Label *title = memnew(Label);
-	title->set_text("Bólú AI & MCP Render Studio");
+	title->set_text(String::utf8("Bólú AI & MCP Render Studio"));
 	title->set_theme_type_variation("HeaderSmall");
 	dock_root->add_child(title);
 
@@ -237,7 +237,7 @@ BoluMCPEditorPlugin::BoluMCPEditorPlugin() {
 	dock_root->add_child(prov_lbl);
 
 	provider_option = memnew(OptionButton);
-	provider_option->add_item("Ollama (Local — Free)", 0);
+	provider_option->add_item(String::utf8("Ollama (Local — Free)"), 0);
 	provider_option->add_item("OpenAI (GPT-4o / o3)", 1);
 	provider_option->add_item("OpenRouter (Claude / Multi)", 2);
 	provider_option->add_item("Google Gemini", 3);
@@ -292,7 +292,7 @@ BoluMCPEditorPlugin::BoluMCPEditorPlugin() {
 	output_log->set_selection_enabled(true);
 	output_log->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	output_log->set_custom_minimum_size(Size2(0, 120 * EDSCALE));
-	output_log->append_text("[color=#bd8b50]Bólú AI / MCP Dock ready.[/color] Connect any model or click [b]Quick AXIM-OS GPU Render[/b].\n");
+	output_log->append_text(String::utf8("[color=#bd8b50]Bólú AI / MCP Dock ready.[/color] Connect any model or click [b]Quick AXIM-OS GPU Render[/b].\n"));
 	dock_root->add_child(output_log);
 
 	add_control_to_dock(DOCK_SLOT_RIGHT_UL, dock_scroll);
