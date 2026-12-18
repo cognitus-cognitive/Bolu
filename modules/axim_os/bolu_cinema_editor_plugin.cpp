@@ -176,6 +176,41 @@ String BoluCinemaEditorPlugin::_resolve_mcp_dir() const {
 	return String();
 }
 
+String BoluCinemaEditorPlugin::_resolve_cinematic_studio_dir() const {
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/studio_dir")) {
+		String custom = String(EditorSettings::get_singleton()->get_setting("bolu/cinema/studio_dir")).strip_edges();
+		if (!custom.is_empty() && FileAccess::exists(custom.path_join("bolu_engine_bridge.py"))) {
+			return custom;
+		}
+	}
+	const String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
+	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
+	Vector<String> candidates;
+	candidates.push_back(exe_dir.path_join("../Resources/bolu_cinematic").simplify_path());
+	candidates.push_back(exe_dir.path_join("bolu_cinematic").simplify_path());
+	candidates.push_back(exe_dir.path_join("../tools/bolu_cinematic").simplify_path());
+	candidates.push_back(exe_dir.path_join("../../tools/bolu_cinematic").simplify_path());
+	candidates.push_back(proj_dir.path_join("tools/bolu_cinematic").simplify_path());
+	candidates.push_back(proj_dir.path_join("../tools/bolu_cinematic").simplify_path());
+	candidates.push_back(proj_dir.path_join("../../tools/bolu_cinematic").simplify_path());
+	for (const String &dir : candidates) {
+		if (FileAccess::exists(dir.path_join("bolu_engine_bridge.py"))) {
+			return dir;
+		}
+	}
+	return String();
+}
+
+String BoluCinemaEditorPlugin::_resolve_cloud_url() const {
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/cloud_url")) {
+		String custom = String(EditorSettings::get_singleton()->get_setting("bolu/cinema/cloud_url")).strip_edges();
+		if (!custom.is_empty()) {
+			return custom;
+		}
+	}
+	return "https://bolu-cinematic-worker.support-team-461.workers.dev";
+}
+
 void BoluCinemaEditorPlugin::_ensure_audio_buses() {
 	AudioServer *as = AudioServer::get_singleton();
 	if (!as) {
@@ -2168,6 +2203,428 @@ void BoluCinemaEditorPlugin::_on_open_exports_folder() {
 }
 
 // ============================================================================
+// TAB 5: AI CINEMATIC STUDIO & GAME ASSET AUTOMATION
+// ============================================================================
+
+void BoluCinemaEditorPlugin::_build_ai_studio_tab(TabContainer *p_tabs) {
+	VBoxContainer *root = memnew(VBoxContainer);
+	root->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	root->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	root->add_theme_constant_override("separation", 8 * EDSCALE);
+
+	ScrollContainer *sc = _wrap_hvscroll(root, "AICinematicStudio");
+	p_tabs->add_child(sc);
+	p_tabs->set_tab_title(p_tabs->get_tab_count() - 1, String::utf8("5. AI Cinematic Studio"));
+
+	// Top Banner: Launch Full Studio + Clear Pricing Summary
+	HBoxContainer *top_bar = memnew(HBoxContainer);
+	top_bar->add_theme_constant_override("separation", 8 * EDSCALE);
+	root->add_child(_wrap_hscroll(top_bar, 38 * EDSCALE));
+
+	Button *btn_launch = memnew(Button(String::utf8("✦ Launch Full Bolu AI Cinematic Studio (3D Stage + Sketch + Multi-Scene)")));
+	btn_launch->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_launch_ai_cinematic_studio));
+	top_bar->add_child(btn_launch);
+
+	Label *pricing_lbl = memnew(Label(String::utf8("Voice (Sunny): FREE  •  AI Pictures: FREE  •  AI Video / Game Cutscenes: $25/mo + $0.99/sec")));
+	pricing_lbl->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	top_bar->add_child(pricing_lbl);
+
+	// Prompt & AI Scene Director
+	HBoxContainer *prompt_hdr = memnew(HBoxContainer);
+	root->add_child(prompt_hdr);
+
+	Label *plbl = memnew(Label("Game Cutscene / Animation / Voice / Concept Art Prompt:"));
+	plbl->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	prompt_hdr->add_child(plbl);
+
+	Button *btn_expand = memnew(Button(String::utf8("✦ AI Expand Scene (Free)")));
+	btn_expand->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_expand_prompt));
+	prompt_hdr->add_child(btn_expand);
+
+	ai_prompt_edit = memnew(TextEdit);
+	ai_prompt_edit->set_custom_minimum_size(Size2(0, 110 * EDSCALE));
+	ai_prompt_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	ai_prompt_edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_BOUNDARY);
+	ai_prompt_edit->set_placeholder("Describe your game cutscene, character voice line, or concept art... e.g. Hero knight enters a glowing fusion chamber as sparks rain down.");
+	root->add_child(ai_prompt_edit);
+
+	// Generation Parameters Bar
+	HBoxContainer *params = memnew(HBoxContainer);
+	params->add_theme_constant_override("separation", 8 * EDSCALE);
+	root->add_child(_wrap_hscroll(params, 36 * EDSCALE));
+
+	params->add_child(memnew(Label("Duration (sec):")));
+	ai_duration_spin = memnew(SpinBox);
+	ai_duration_spin->set_min(1);
+	ai_duration_spin->set_max(15);
+	ai_duration_spin->set_step(1);
+	ai_duration_spin->set_value(5);
+	ai_duration_spin->connect("value_changed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_duration_changed));
+	params->add_child(ai_duration_spin);
+
+	params->add_child(memnew(Label("Aspect:")));
+	ai_aspect_option = memnew(OptionButton);
+	ai_aspect_option->add_item("16:9", 0);
+	ai_aspect_option->add_item("9:16", 1);
+	ai_aspect_option->add_item("1:1", 2);
+	ai_aspect_option->add_item("4:3", 3);
+	params->add_child(ai_aspect_option);
+
+	params->add_child(memnew(Label("Resolution:")));
+	ai_resolution_option = memnew(OptionButton);
+	ai_resolution_option->add_item("720P", 0);
+	ai_resolution_option->add_item("480P", 1);
+	ai_resolution_option->add_item("1080P", 2);
+	params->add_child(ai_resolution_option);
+
+	params->add_child(memnew(Label("Sunny Voice:")));
+	ai_voice_option = memnew(OptionButton);
+	ai_voice_option->add_item("sunny_narrator", 0);
+	ai_voice_option->add_item("sunny_warm", 1);
+	ai_voice_option->add_item("sunny_hero", 2);
+	ai_voice_option->add_item("sunny_cinematic", 3);
+	params->add_child(ai_voice_option);
+
+	ai_cost_label = memnew(Label("Est. Video Cost: $4.95 (5s x $0.99/s)"));
+	params->add_child(ai_cost_label);
+
+	// Action Buttons: Free Voice, Free Picture, Paid Video/Game Animation
+	HBoxContainer *actions = memnew(HBoxContainer);
+	actions->add_theme_constant_override("separation", 10 * EDSCALE);
+	root->add_child(_wrap_hscroll(actions, 40 * EDSCALE));
+
+	Button *btn_voice = memnew(Button(String::utf8("🎙 Generate Voice (FREE · Sunny 24kHz)")));
+	btn_voice->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_generate_voice));
+	actions->add_child(btn_voice);
+
+	Button *btn_pic = memnew(Button(String::utf8("🖼 Generate Picture / Concept Art (FREE)")));
+	btn_pic->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_generate_picture));
+	actions->add_child(btn_pic);
+
+	Button *btn_vid = memnew(Button(String::utf8("🎬 Generate AI Video / Game Cutscene ($0.99/sec)")));
+	btn_vid->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_generate_video));
+	actions->add_child(btn_vid);
+
+	// Subscription & License Bar
+	HBoxContainer *billing_bar = memnew(HBoxContainer);
+	billing_bar->add_theme_constant_override("separation", 8 * EDSCALE);
+	root->add_child(_wrap_hscroll(billing_bar, 38 * EDSCALE));
+
+	billing_bar->add_child(memnew(Label("Bolu License Key:")));
+	ai_license_edit = memnew(LineEdit);
+	ai_license_edit->set_custom_minimum_size(Size2(240 * EDSCALE, 0));
+	ai_license_edit->set_placeholder("BOLU-... (optional while in testing)");
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/license_key")) {
+		ai_license_edit->set_text(String(EditorSettings::get_singleton()->get_setting("bolu/cinema/license_key")));
+	}
+	billing_bar->add_child(ai_license_edit);
+
+	Button *btn_check = memnew(Button("Check Plan & Balance"));
+	btn_check->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_check_billing));
+	billing_bar->add_child(btn_check);
+
+	Button *btn_sub = memnew(Button("Subscribe ($25/mo) / Top Up Credits"));
+	btn_sub->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_open_subscription));
+	billing_bar->add_child(btn_sub);
+
+	ai_billing_status_label = memnew(Label("Free Voice & Pictures ready • Paid Video: $25/mo + $0.99/sec"));
+	root->add_child(ai_billing_status_label);
+}
+
+void BoluCinemaEditorPlugin::_on_ai_duration_changed(double p_val) {
+	if (!ai_cost_label) {
+		return;
+	}
+	int secs = MAX(1, MIN(15, (int)Math::round(p_val)));
+	double cost = secs * 0.99;
+	ai_cost_label->set_text(vformat("Est. Video Cost: $%.2f (%ds x $0.99/s)", cost, secs));
+}
+
+void BoluCinemaEditorPlugin::_on_launch_ai_cinematic_studio() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty()) {
+		_log("[color=#ff6b6b]Bolu AI Cinematic Studio not found.[/color] Expected tools/bolu_cinematic/bolu_engine_bridge.py");
+		return;
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("launch-studio");
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	String url = "http://127.0.0.1:7865";
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.has("url")) {
+			url = String(d["url"]);
+		}
+	}
+	_log(String::utf8("[color=#6ee7b7]✦ Opening Bolu AI Cinematic Studio:[/color] ") + url);
+	OS::get_singleton()->shell_open(url);
+}
+
+void BoluCinemaEditorPlugin::_on_ai_expand_prompt() {
+	String prompt = ai_prompt_edit ? ai_prompt_edit->get_text().strip_edges() : String();
+	if (prompt.is_empty()) {
+		_log("[color=#ff6b6b]Enter a short game scene idea first.[/color]");
+		return;
+	}
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty()) {
+		_log("[color=#ff6b6b]bolu_engine_bridge.py not found in tools/bolu_cinematic.[/color]");
+		return;
+	}
+	String license_key = ai_license_edit ? ai_license_edit->get_text().strip_edges() : String();
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	if (!license_key.is_empty()) {
+		args.push_back("--license-key");
+		args.push_back(license_key);
+	}
+	args.push_back("direct");
+	args.push_back("--prompt");
+	args.push_back(prompt);
+	args.push_back("--aspect");
+	args.push_back(ai_aspect_option ? ai_aspect_option->get_item_text(ai_aspect_option->get_selected()) : "16:9");
+
+	_log(String::utf8("[color=#bd8b50]✦ Expanding scene with Free Bolu AI Director...[/color]"));
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (exit_code == 0 && parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String directed = String(d.get("directed_prompt", prompt));
+			if (ai_prompt_edit && !directed.is_empty()) {
+				ai_prompt_edit->set_text(directed);
+			}
+			_log(String::utf8("[color=#6ee7b7]✔ Scene expanded (FREE).[/color]"));
+			return;
+		}
+	}
+	_log("[color=#ff6b6b]AI Expand failed:[/color] " + out.strip_edges().right(350));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_generate_voice() {
+	String text = ai_prompt_edit ? ai_prompt_edit->get_text().strip_edges() : String();
+	if (text.is_empty()) {
+		_log("[color=#ff6b6b]Enter dialogue or narration text in the prompt box first.[/color]");
+		return;
+	}
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty()) {
+		_log("[color=#ff6b6b]bolu_engine_bridge.py not found in tools/bolu_cinematic.[/color]");
+		return;
+	}
+	String vo_dir = _ensure_cinema_subdir("vo");
+	String out_path = vo_dir.path_join("sunny_vo_" + itos(OS::get_singleton()->get_unix_time()) + ".wav");
+	String voice = ai_voice_option ? ai_voice_option->get_item_text(ai_voice_option->get_selected()) : "sunny_narrator";
+	String license_key = ai_license_edit ? ai_license_edit->get_text().strip_edges() : String();
+
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	if (!license_key.is_empty()) {
+		args.push_back("--license-key");
+		args.push_back(license_key);
+	}
+	args.push_back("voice");
+	args.push_back("--text");
+	args.push_back(text);
+	args.push_back("--voice");
+	args.push_back(voice);
+	args.push_back("--out");
+	args.push_back(out_path);
+
+	_log(String::utf8("[color=#bd8b50]🎙 Generating Free Sunny 24kHz Voice...[/color]"));
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	if (exit_code == 0 && FileAccess::exists(out_path)) {
+		latest_vo_path = out_path;
+		TimelineClip clip;
+		clip.name = out_path.get_file();
+		clip.track = "A1 Voiceover";
+		clip.file_path = out_path;
+		timeline_clips.push_back(clip);
+		_refresh_timeline_tree();
+		_refresh_vo_takes_list();
+		if (EditorFileSystem::get_singleton()) {
+			EditorFileSystem::get_singleton()->scan();
+		}
+		_log(String::utf8("[color=#6ee7b7]✔ Free Sunny Voice saved & added to A1 Voiceover:[/color] ") + out_path);
+		return;
+	}
+	_log("[color=#ff6b6b]Sunny Voice generation failed:[/color] " + out.strip_edges().right(350));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_generate_picture() {
+	String prompt = ai_prompt_edit ? ai_prompt_edit->get_text().strip_edges() : String();
+	if (prompt.is_empty()) {
+		_log("[color=#ff6b6b]Enter a concept art or storyboard prompt first.[/color]");
+		return;
+	}
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty()) {
+		_log("[color=#ff6b6b]bolu_engine_bridge.py not found in tools/bolu_cinematic.[/color]");
+		return;
+	}
+	String pic_dir = _ensure_cinema_subdir("pictures");
+	String out_path = pic_dir.path_join("bolu_pic_" + itos(OS::get_singleton()->get_unix_time()) + ".jpg");
+	String aspect = ai_aspect_option ? ai_aspect_option->get_item_text(ai_aspect_option->get_selected()) : "16:9";
+	String license_key = ai_license_edit ? ai_license_edit->get_text().strip_edges() : String();
+
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	if (!license_key.is_empty()) {
+		args.push_back("--license-key");
+		args.push_back(license_key);
+	}
+	args.push_back("picture");
+	args.push_back("--prompt");
+	args.push_back(prompt);
+	args.push_back("--aspect");
+	args.push_back(aspect);
+	args.push_back("--out");
+	args.push_back(out_path);
+
+	_log(String::utf8("[color=#bd8b50]🖼 Generating Free AI Picture / Concept Art...[/color]"));
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	if (exit_code == 0 && FileAccess::exists(out_path)) {
+		if (EditorFileSystem::get_singleton()) {
+			EditorFileSystem::get_singleton()->scan();
+		}
+		_load_preview_image(out_path, "AI Picture (FREE): " + out_path.get_file());
+		_log(String::utf8("[color=#6ee7b7]✔ Free AI Picture saved to project:[/color] ") + out_path);
+		if (studio_tabs) {
+			studio_tabs->set_current_tab(1);
+		}
+		return;
+	}
+	_log("[color=#ff6b6b]AI Picture generation failed:[/color] " + out.strip_edges().right(350));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_generate_video() {
+	String prompt = ai_prompt_edit ? ai_prompt_edit->get_text().strip_edges() : String();
+	if (prompt.is_empty()) {
+		_log("[color=#ff6b6b]Enter a game cutscene or animation prompt first.[/color]");
+		return;
+	}
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty()) {
+		_log("[color=#ff6b6b]bolu_engine_bridge.py not found in tools/bolu_cinematic.[/color]");
+		return;
+	}
+	String license_key = ai_license_edit ? ai_license_edit->get_text().strip_edges() : String();
+	if (EditorSettings::get_singleton() && !license_key.is_empty()) {
+		EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", license_key);
+	}
+	int duration = ai_duration_spin ? MAX(1, MIN(15, (int)Math::round(ai_duration_spin->get_value()))) : 5;
+	String aspect = ai_aspect_option ? ai_aspect_option->get_item_text(ai_aspect_option->get_selected()) : "16:9";
+	String res = ai_resolution_option ? ai_resolution_option->get_item_text(ai_resolution_option->get_selected()) : "720P";
+	String renders_dir = _ensure_cinema_subdir("renders");
+	String out_path = renders_dir.path_join("bolu_cutscene_" + itos(OS::get_singleton()->get_unix_time()) + ".mp4");
+
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	if (!license_key.is_empty()) {
+		args.push_back("--license-key");
+		args.push_back(license_key);
+	}
+	args.push_back("video");
+	args.push_back("--prompt");
+	args.push_back(prompt);
+	args.push_back("--duration");
+	args.push_back(itos(duration));
+	args.push_back("--aspect");
+	args.push_back(aspect);
+	args.push_back("--resolution");
+	args.push_back(res);
+	args.push_back("--out");
+	args.push_back(out_path);
+
+	_log(vformat("[color=#bd8b50]Generating AI Game Cutscene (%ds, %s, est. $%.2f)...[/color]", duration, res, duration * 0.99));
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	if (exit_code == 0 && FileAccess::exists(out_path)) {
+		TimelineClip clip;
+		clip.name = out_path.get_file();
+		clip.track = "V1 Video";
+		clip.file_path = out_path;
+		timeline_clips.push_back(clip);
+		_refresh_timeline_tree();
+		if (EditorFileSystem::get_singleton()) {
+			EditorFileSystem::get_singleton()->scan();
+		}
+		_load_preview_video(out_path);
+		_log(String::utf8("[color=#6ee7b7]✔ AI Game Cutscene saved & added to V1 Video:[/color] ") + out_path);
+		if (studio_tabs) {
+			studio_tabs->set_current_tab(1);
+		}
+		return;
+	}
+	_log("[color=#ff6b6b]AI Video generation note:[/color] " + out.strip_edges().right(420));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_check_billing() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty()) {
+		return;
+	}
+	String license_key = ai_license_edit ? ai_license_edit->get_text().strip_edges() : String();
+	if (EditorSettings::get_singleton() && !license_key.is_empty()) {
+		EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", license_key);
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	if (!license_key.is_empty()) {
+		args.push_back("--license-key");
+		args.push_back(license_key);
+	}
+	args.push_back("billing");
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (exit_code == 0 && parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		String status = String(d.get("subscription_status", "testing_open"));
+		double bal = double(d.get("video_balance_usd", 0.0));
+		String summary = vformat("Plan: %s ($25/mo) • Video Wallet: $%.2f ($0.99/sec) • Voice & Pictures: FREE", status, bal);
+		if (ai_billing_status_label) {
+			ai_billing_status_label->set_text(summary);
+		}
+		_log("[color=#6ee7b7]Billing Status:[/color] " + summary);
+		return;
+	}
+	_log("[color=#ff6b6b]Billing check failed:[/color] " + out.strip_edges().right(300));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_open_subscription() {
+	String url = _resolve_cloud_url() + "/v1/billing/pricing";
+	_log("[color=#bd8b50]Opening Bolu Subscription & Credits Portal:[/color] " + url);
+	OS::get_singleton()->shell_open(url);
+}
+
+// ============================================================================
 // PLUGIN LIFECYCLE
 // ============================================================================
 
@@ -2199,10 +2656,14 @@ BoluCinemaEditorPlugin::BoluCinemaEditorPlugin() {
 	HBoxContainer *header = memnew(HBoxContainer);
 	cinema_root->add_child(_wrap_hscroll(header, 34 * EDSCALE));
 
-	Label *brand = memnew(Label(String::utf8("BÓLÚ CINEMA STUDIO  —  Story • Edit • Color • Sound • Deliver")));
+	Label *brand = memnew(Label(String::utf8("BÓLÚ CINEMA STUDIO  —  Story • Edit • Color • Sound • AI Studio • Deliver")));
 	brand->set_theme_type_variation("HeaderMedium");
 	brand->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	header->add_child(brand);
+
+	Button *btn_ai_studio = memnew(Button(String::utf8("✦ Create Cinematic / AI Studio")));
+	btn_ai_studio->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_launch_ai_cinematic_studio));
+	header->add_child(btn_ai_studio);
 
 	Button *btn_split_left = memnew(Button(String::utf8("◀ Script Smaller")));
 	btn_split_left->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_layout_preset).bind(0));
@@ -2244,6 +2705,7 @@ BoluCinemaEditorPlugin::BoluCinemaEditorPlugin() {
 	_build_edit_tab(studio_tabs);
 	_build_color_tab(studio_tabs);
 	_build_sound_tab(studio_tabs);
+	_build_ai_studio_tab(studio_tabs);
 
 	// Bottom Drawer: Deliver / Export Bar + Cinema Console Log
 	bottom_drawer = memnew(VBoxContainer);

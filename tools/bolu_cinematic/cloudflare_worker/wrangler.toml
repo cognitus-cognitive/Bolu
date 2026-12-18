@@ -1,0 +1,16 @@
+name = "bolu-cinematic-worker"
+main = "src/index.js"
+compatibility_date = "2025-12-01"
+
+[ai]
+binding = "AI"
+
+[vars]
+# Open for testing; set REQUIRE_LICENSE = "true" when going to production ($25/mo + $0.99/sec video; Voice & Pictures stay FREE).
+REQUIRE_LICENSE = "false"
+CF_VIDEO_MODEL = "alibaba/wan-3.0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bolu-cinematic-db"
+database_id = "74631e19-6bda-4740-bc75-27cf58a45935"

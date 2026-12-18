@@ -130,6 +130,16 @@ private:
 	String latest_vo_path;
 	Vector<MixerStrip> mixer_strips;
 
+	// --- Tab 5: AI Cinematic Studio & Game Asset Automation ---
+	TextEdit *ai_prompt_edit = nullptr;
+	SpinBox *ai_duration_spin = nullptr;
+	OptionButton *ai_aspect_option = nullptr;
+	OptionButton *ai_resolution_option = nullptr;
+	OptionButton *ai_voice_option = nullptr;
+	LineEdit *ai_license_edit = nullptr;
+	Label *ai_cost_label = nullptr;
+	Label *ai_billing_status_label = nullptr;
+
 	// --- Deliver / Export Bar (DaVinci Resolve Deliver-inspired) ---
 	LineEdit *export_path_edit = nullptr;
 	OptionButton *export_quality_option = nullptr;
@@ -141,6 +151,8 @@ private:
 	String _resolve_ffprobe() const;
 	bool _media_has_audio(const String &p_path) const;
 	String _resolve_mcp_dir() const;
+	String _resolve_cinematic_studio_dir() const;
+	String _resolve_cloud_url() const;
 	void _ensure_audio_buses();
 	void _on_layout_preset(int p_mode);
 	void _on_toggle_log_drawer();
@@ -199,6 +211,17 @@ private:
 	void _on_mixer_volume_changed(double p_val, int p_strip_idx);
 	void _on_mixer_mute_toggled(bool p_muted, int p_strip_idx);
 	void _on_mixer_solo_toggled(bool p_solo, int p_strip_idx);
+
+	// AI Cinematic Studio & Game Automation (Tab 5)
+	void _build_ai_studio_tab(TabContainer *p_tabs);
+	void _on_launch_ai_cinematic_studio();
+	void _on_ai_duration_changed(double p_val);
+	void _on_ai_expand_prompt();
+	void _on_ai_generate_voice();
+	void _on_ai_generate_picture();
+	void _on_ai_generate_video();
+	void _on_ai_check_billing();
+	void _on_ai_open_subscription();
 
 	// Deliver / Export
 	void _on_render_export_cinema();

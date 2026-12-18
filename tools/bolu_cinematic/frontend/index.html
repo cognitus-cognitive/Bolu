@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bolu Cinematic Studio — 3D Pose, Sketch-to-Video &amp; Sunny Voice</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+          <rect x="3" y="3" width="26" height="26" rx="4" fill="none" stroke="#d49442" stroke-width="2.5"/>
+          <path d="M16 4 L28 16 L16 28 L4 16 Z" fill="none" stroke="#d49442" stroke-width="2"/>
+          <path d="M10 10 L22 22 M22 10 L10 22" stroke="#d49442" stroke-width="1.8"/>
+        </svg>
+        <div>
+          <span class="brand-title">BOLU CINEMATIC STUDIO</span>
+          <span class="brand-badge">SANDBOX · AXIM-OS</span>
+        </div>
+      </div>
+
+      <nav class="main-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="stage3d">3D Pose &amp; Animation</button>
+        <button class="tab-btn" data-tab="sketch">2D Sketch</button>
+        <button class="tab-btn" data-tab="voice">Voice Studio</button>
+        <button class="tab-btn" data-tab="models">Models</button>
+        <button class="tab-btn" data-tab="library">Clips Library <span id="clip-count-pill" class="pill">0</span></button>
+        <button class="tab-btn" data-tab="settings">Studio &amp; Storage</button>
+      </nav>
+
+      <div class="topbar-right">
+        <select id="project-select" title="Active Project"></select>
+        <button id="btn-new-project" class="btn btn-sm">+ Project</button>
+        <span id="health-pill" class="status-pill">Connecting...</span>
+      </div>
+    </header>
+
+    <!-- Main Workspace (scrollable & resizable) -->
+    <main class="workspace">
+      <!-- TAB 1: 3D POSE & ANIMATION STAGE -->
+      <section id="tab-stage3d" class="tab-pane active">
+        <div class="split-layout" id="stage3d-split">
+          <!-- Left Tool Strip -->
+          <aside class="panel panel-left">
+            <div class="panel-header">Stage Tools</div>
+            <div class="panel-body">
+              <div class="tool-group">
+                <label class="group-label">Scene Entities</label>
+                <div class="btn-row" style="margin-bottom:6px;">
+                  <select id="actor-select" style="flex:1;"></select>
+                  <button class="btn btn-sm" id="btn-del-actor" title="Remove last entity">-</button>
+                </div>
+                <div class="btn-row" style="margin-bottom:6px;">
+                  <select id="actor-kind-select" style="flex:1;" title="Entity type to add">
+                    <option value="human">Human</option>
+                    <option value="quadruped">Animal (4-Legged)</option>
+                    <option value="winged">Bird / Dragon (Winged)</option>
+                    <option value="robot">Robot / Mech</option>
+                    <option value="vehicle">Vehicle / Ship</option>
+                  </select>
+                  <button class="btn btn-sm btn-accent" id="btn-add-actor" title="Add entity to 3D scene">+ Add</button>
+                </div>
+                <button class="btn btn-sm btn-full" id="btn-reset-camera">Reset Camera</button>
+              </div>
+
+              <div class="tool-group">
+                <label class="group-label">Stage Actions</label>
+                <button class="btn btn-full" id="btn-save-scene">Save 3D Scene to DB</button>
+                <button class="btn btn-primary btn-full" id="btn-capture-stage">Capture Animation &rarr; Video</button>
+              </div>
+
+              <div class="tool-group">
+                <label class="group-label">Saved 3D Scenes</label>
+                <div id="saved-scenes-list" class="mini-list"></div>
+              </div>
+            </div>
+          </aside>
+
+          <div class="splitter" data-splitter="left"></div>
+
+          <!-- Center 3D Viewport + Timeline -->
+          <div class="panel panel-center">
+            <div class="viewport-toolbar">
+              <span id="stage-info-label">Automatic Prompt-Driven 3D Stage · Type or paste your scene below · Drag to orbit · Wheel to zoom</span>
+              <span id="selected-joint-badge" class="badge">Joint: Head</span>
+            </div>
+            <div id="three-viewport" class="viewport-canvas-wrap"></div>
+
+            <!-- Keyframe Animation Bar -->
+            <div class="timeline-bar">
+              <div class="timeline-controls">
+                <button class="btn btn-sm btn-accent" id="btn-add-keyframe">+ Keyframe</button>
+                <button class="btn btn-sm" id="btn-play-anim">Play</button>
+                <button class="btn btn-sm" id="btn-del-keyframe">Delete KF</button>
+                <label class="inline-check" title="Automatically record a keyframe when posing at a new timestamp"><input type="checkbox" id="toggle-auto-kf" checked /> Auto-KF</label>
+                <label class="inline-check" title="Loop 3D playback"><input type="checkbox" id="toggle-3d-loop" checked /> Loop</label>
+                <span id="kf-time-readout" class="mono">0.00s / 4.00s (1 KF)</span>
+                <span id="stage-play-hint" class="hint-inline"></span>
+              </div>
+              <div class="timeline-track">
+                <input type="range" id="kf-scrubber" min="0" max="4" step="0.05" value="0" />
+                <div id="kf-markers" class="kf-markers"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="splitter" data-splitter="right"></div>
+
+          <!-- Right Inspector -->
+          <aside class="panel panel-right">
+            <div class="panel-header">Actor &amp; Joint Inspector</div>
+            <div class="panel-body">
+              <div class="tool-group">
+                <label class="group-label">Actor Appearance</label>
+                <div class="row-between">
+                  <span>Suit Color</span>
+                  <input type="color" id="actor-color" value="#3d6fa8" />
+                </div>
+                <div class="row-between">
+                  <span>Show Joint Dots</span>
+                  <input type="checkbox" id="toggle-joints" />
+                </div>
+              </div>
+
+              <div class="tool-group">
+                <label class="group-label">Actor Root Transform</label>
+                <div class="vec-grid">
+                  <span>Pos X</span><input type="range" id="root-px" min="-4" max="4" step="0.05" value="0"><span class="val" id="val-root-px">0.00</span>
+                  <span>Pos Y</span><input type="range" id="root-py" min="-1" max="3" step="0.05" value="0"><span class="val" id="val-root-py">0.00</span>
+                  <span>Pos Z</span><input type="range" id="root-pz" min="-4" max="4" step="0.05" value="0"><span class="val" id="val-root-pz">0.00</span>
+                  <span>Tilt X</span><input type="range" id="root-rx" min="-180" max="180" step="1" value="0"><span class="val" id="val-root-rx">0°</span>
+                  <span>Rot Y</span><input type="range" id="root-ry" min="-180" max="180" step="1" value="0"><span class="val" id="val-root-ry">0°</span>
+                  <span>Scale</span><input type="range" id="root-sc" min="0.5" max="1.8" step="0.05" value="1"><span class="val" id="val-root-sc">1.00</span>
+                </div>
+              </div>
+
+              <div class="tool-group">
+                <label class="group-label">Selected Joint Rotation</label>
+                <select id="joint-select" class="input-full"></select>
+                <div class="vec-grid">
+                  <span>Pitch X</span><input type="range" id="joint-rx" min="-150" max="150" step="1" value="0"><span class="val" id="val-joint-rx">0°</span>
+                  <span>Yaw Y</span><input type="range" id="joint-ry" min="-150" max="150" step="1" value="0"><span class="val" id="val-joint-ry">0°</span>
+                  <span>Roll Z</span><input type="range" id="joint-rz" min="-150" max="150" step="1" value="0"><span class="val" id="val-joint-rz">0°</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 2: 2D SKETCH-TO-VIDEO -->
+      <section id="tab-sketch" class="tab-pane">
+        <div class="split-layout">
+          <aside class="panel panel-left">
+            <div class="panel-header">Sketch Tools</div>
+            <div class="panel-body">
+              <div class="tool-group">
+                <label class="group-label">Drawing Tools</label>
+                <div class="btn-grid-2">
+                  <button class="btn sketch-tool active" data-tool="pen">Pen</button>
+                  <button class="btn sketch-tool" data-tool="brush">Brush</button>
+                  <button class="btn sketch-tool" data-tool="eraser">Eraser</button>
+                  <button class="btn sketch-tool" data-tool="line">Line</button>
+                  <button class="btn sketch-tool" data-tool="rect">Rect</button>
+                  <button class="btn sketch-tool" data-tool="circle">Circle</button>
+                </div>
+              </div>
+
+              <div class="tool-group">
+                <label class="group-label">Stroke Color &amp; Size</label>
+                <div class="row-between">
+                  <input type="color" id="sketch-color" value="#1e2430" />
+                  <input type="range" id="sketch-size" min="1" max="36" value="5" />
+                  <span id="sketch-size-val" class="mono">5px</span>
+                </div>
+                <div class="swatch-row">
+                  <button class="swatch" data-color="#1e2430" style="background:#1e2430" title="Ink"></button>
+                  <button class="swatch" data-color="#d49442" style="background:#d49442" title="Amber"></button>
+                  <button class="swatch" data-color="#2c6eb5" style="background:#2c6eb5" title="Blue"></button>
+                  <button class="swatch" data-color="#c9463d" style="background:#c9463d" title="Crimson"></button>
+                  <button class="swatch" data-color="#2f9e66" style="background:#2f9e66" title="Emerald"></button>
+                  <button class="swatch" data-color="#ffffff" style="background:#ffffff" title="White"></button>
+                </div>
+              </div>
+
+              <div class="tool-group">
+                <label class="group-label">Canvas Actions</label>
+                <div class="btn-grid-2">
+                  <button class="btn btn-sm" id="btn-sketch-undo">Undo</button>
+                  <button class="btn btn-sm" id="btn-sketch-redo">Redo</button>
+                  <button class="btn btn-sm" id="btn-sketch-sample">Sample Scene</button>
+                  <button class="btn btn-sm" id="btn-sketch-clear">Clear</button>
+                </div>
+                <label class="check-row"><input type="checkbox" id="toggle-sketch-grid" checked /> Show Guide Grid</label>
+                <label class="check-row"><input type="checkbox" id="toggle-onion-skin" checked /> Onion Skin Previous</label>
+                <label class="btn btn-sm btn-full upload-label">
+                  Import Image File
+                  <input type="file" id="sketch-import-file" accept="image/*" hidden />
+                </label>
+              </div>
+
+              <div class="tool-group">
+                <button class="btn btn-full" id="btn-save-sketch">Save Sketch to DB</button>
+                <button class="btn btn-primary btn-full" id="btn-send-sketch">Send Sketch &rarr; Video</button>
+              </div>
+            </div>
+          </aside>
+
+          <div class="panel panel-center">
+            <div class="viewport-toolbar">
+              <span>Draw a rough storyboard sketch or multi-frame sequence to turn into video</span>
+              <span id="sketch-frame-badge" class="badge">Frame 1 / 1</span>
+            </div>
+            <div class="sketch-stage-wrap">
+              <div class="sketch-canvas-box">
+                <canvas id="sketch-canvas" width="960" height="540"></canvas>
+                <canvas id="sketch-overlay-canvas" width="960" height="540"></canvas>
+              </div>
+            </div>
+            <div class="frame-strip-bar">
+              <div class="timeline-controls">
+                <button class="btn btn-sm btn-accent" id="btn-sketch-add-frame">+ Frame</button>
+                <button class="btn btn-sm" id="btn-sketch-dup-frame">Duplicate</button>
+                <button class="btn btn-sm" id="btn-sketch-play">Play</button>
+                <select id="sketch-fps" title="Sketch playback speed">
+                  <option value="2">2 fps</option>
+                  <option value="4" selected>4 fps</option>
+                  <option value="6">6 fps</option>
+                  <option value="8">8 fps</option>
+                  <option value="12">12 fps</option>
+                </select>
+                <button class="btn btn-sm" id="btn-sketch-del-frame">Delete Frame</button>
+                <span id="sketch-play-hint" class="hint-inline"></span>
+              </div>
+              <div id="sketch-frame-strip" class="frame-thumbs"></div>
+            </div>
+          </div>
+
+          <aside class="panel panel-right">
+            <div class="panel-header">Saved Sketches</div>
+            <div class="panel-body">
+              <div id="saved-sketches-list" class="mini-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 3: VOICE STUDIO -->
+      <section id="tab-voice" class="tab-pane">
+        <div class="voice-layout">
+          <div class="card">
+            <h3>Bolu Sunny Voice Synthesis (24 kHz)</h3>
+            <p class="muted">Generate natural 24 kHz human dialogue and voiceovers ready to attach to any video.</p>
+            <div class="form-row">
+              <label>Track Name</label>
+              <input type="text" id="voice-name" placeholder="e.g. Hero Opening Line" />
+            </div>
+            <div class="form-row">
+              <label>Neural Human Voice Profile</label>
+              <select id="voice-profile">
+                <option value="sunny_warm">Sunny Warm — Ava Neural (US Female, 24 kHz)</option>
+                <option value="sunny_narrator">Sunny Narrator — Andrew Neural (US Male, 24 kHz)</option>
+                <option value="sunny_studio">Sunny Studio — Emma Neural (US Female, 24 kHz)</option>
+                <option value="sunny_deep">Sunny Cinema Deep — Brian Neural (US Male, 24 kHz)</option>
+                <option value="sunny_british">Sunny British — Sonia Neural (UK Female, 24 kHz)</option>
+                <option value="sunny_ng_female">Sunny Nigerian — Ezinne Neural (NG Female, 24 kHz)</option>
+                <option value="sunny_ng_male">Sunny Nigerian — Abeo Neural (NG Male, 24 kHz)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <div class="row-between">
+                <label style="margin:0;">Dialogue / Narration Script</label>
+                <span id="voice-length-hint" class="mono muted" style="font-size:11px;"></span>
+              </div>
+              <textarea id="voice-script" rows="5" placeholder="Type dialogue or long narration to synthesize with Sunny...">Activate the chamber shields and hold the perimeter steady. As the golden horizon breaks across the ridge, every frame moves into exact position with sharp cinema precision.</textarea>
+            </div>
+            <button class="btn btn-primary" id="btn-gen-sunny-voice">Generate Sunny Voice (24 kHz WAV)</button>
+          </div>
+
+          <div class="card">
+            <h3>Microphone Voice Recording</h3>
+            <p class="muted">Record your own voice directly in the browser; saved locally and normalized to 24 kHz WAV.</p>
+            <div class="form-row">
+              <label>Recording Title</label>
+              <input type="text" id="mic-name" placeholder="Director Voiceover Take 1" />
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-accent" id="btn-mic-start">Start Mic Recording</button>
+              <button class="btn" id="btn-mic-stop" disabled>Stop &amp; Save</button>
+              <span id="mic-status" class="mono muted">Idle</span>
+            </div>
+          </div>
+
+          <div class="card card-wide">
+            <h3>Project Voice Tracks</h3>
+            <div id="voice-tracks-list" class="voice-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MODELS DISCOVERY CATALOG -->
+      <section id="tab-models" class="tab-pane">
+        <div class="models-page">
+          <div class="models-header">
+            <div>
+              <h2>Bolu Styles &amp; Models</h2>
+              <p class="muted">Choose your Bolu Cinema style or built-in 24 kHz voice for 3D Pose and Sketch-to-Video.</p>
+            </div>
+          </div>
+
+          <div class="models-filter-bar">
+            <input type="text" id="models-search-input" class="models-search" placeholder="Search models..." />
+            <select id="models-filter-task"></select>
+            <select id="models-filter-cap"></select>
+            <select id="models-filter-author"></select>
+            <select id="models-filter-provider"></select>
+          </div>
+
+          <div class="models-meta-row">
+            <span id="models-count-label" class="muted">Loading catalog...</span>
+            <div id="models-active-chips" class="chips-row"></div>
+          </div>
+
+          <div id="models-grid" class="models-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CLIPS LIBRARY -->
+      <section id="tab-library" class="tab-pane">
+        <div class="library-layout">
+          <div class="library-player-card">
+            <div class="panel-header">Clip Monitor</div>
+            <video id="library-video-player" controls playsinline></video>
+            <div id="library-video-meta" class="muted mono" style="padding: 8px 12px;">Select a generated video below to play.</div>
+          </div>
+          <div class="library-grid-wrap">
+            <div class="panel-header panel-header-row">
+              <span>Generated Videos &amp; Render History</span>
+              <button class="btn btn-sm" id="btn-clear-failed-jobs" title="Remove failed jobs from history">Clear Failed</button>
+            </div>
+            <div id="jobs-grid" class="jobs-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: STUDIO & STORAGE -->
+      <section id="tab-settings" class="tab-pane">
+        <div class="settings-layout">
+          <div class="card">
+            <h3>Bolu Plan &amp; Pricing</h3>
+            <p class="muted">Testing mode active — no license required yet. Production pricing:</p>
+            <ul style="margin:8px 0 12px 18px; line-height:1.65; color:var(--text-muted, #cbd5e1);">
+              <li><strong>Sunny Voice (24 kHz) &amp; Mic Recording:</strong> FREE</li>
+              <li><strong>AI Pictures, Concept Art &amp; Scene Director:</strong> FREE</li>
+              <li><strong>Bolu Pro Subscription:</strong> $25.00 / month</li>
+              <li><strong>AI Video &amp; Game Cutscene Generation:</strong> $0.99 / second</li>
+            </ul>
+            <div class="form-row">
+              <label>Default Cinema Style</label>
+              <select id="set-video-engine">
+                <option value="bolu_cinema">Bolu Cinema (Photorealistic AI)</option>
+                <option value="bolu_sketch_cinema">Bolu Sketch-to-Cinema</option>
+                <option value="bolu_cinema_hd">Bolu Cinema High Detail</option>
+                <option value="storyboard_previz">Storyboard Previz (Offline · No AI)</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="btn-save-settings">Save Preference</button>
+            <span id="settings-save-msg" class="mono muted"></span>
+          </div>
+
+          <div class="card">
+            <h3>Local Project Storage</h3>
+            <p class="muted">Projects, 3D scenes, sketches, voices, and rendered clips are stored automatically on your computer.</p>
+            <pre id="diagnostics-pre" class="diag-box">Loading storage status...</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Generation Dock -->
+    <footer class="gen-dock">
+      <div class="dock-row">
+        <div class="dock-source">
+          <span class="group-label">Source</span>
+          <select id="gen-input-kind">
+            <option value="stage_3d">3D Animation Stage</option>
+            <option value="sketch">2D Sketch</option>
+          </select>
+          <span id="gen-frames-badge" class="badge">Live Stage</span>
+        </div>
+
+        <div class="dock-character">
+          <span class="group-label">Character / Subject</span>
+          <input type="text" id="gen-character" placeholder="e.g. Armored sci-fi hero, athletic runner..." />
+        </div>
+
+        <div class="dock-prompt">
+          <div class="row-between" style="margin-bottom:4px;">
+            <span class="group-label" style="margin:0;">Motion &amp; Cinema Prompt</span>
+            <span style="display:flex;align-items:center;gap:8px;">
+              <label class="inline-check"><input type="checkbox" id="toggle-auto-transcribe" checked /> Auto-Transcribe</label>
+              <button type="button" class="btn btn-sm" id="btn-sync-motion" style="padding:1px 7px;font-size:10px;white-space:nowrap;">Sync Motion</button>
+            </span>
+          </div>
+          <input type="text" id="gen-prompt" value="Dramatic sci-fi shot with warm rim light and smooth camera push-in" placeholder="Auto-transcribed from your 3D animation or sketch, or type custom action..." />
+        </div>
+
+        <div class="dock-opts">
+          <div>
+            <span class="group-label">Bolu Style</span>
+            <select id="gen-video-engine">
+              <option value="bolu_cinema">Bolu Cinema (Photorealistic AI)</option>
+              <option value="bolu_sketch_cinema">Bolu Sketch-to-Cinema</option>
+              <option value="bolu_cinema_hd">Bolu Cinema High Detail</option>
+              <option value="storyboard_previz">Storyboard Previz (Offline)</option>
+            </select>
+          </div>
+          <div>
+            <span class="group-label">Aspect</span>
+            <select id="gen-aspect">
+              <option value="16:9">16:9</option>
+              <option value="9:16">9:16</option>
+              <option value="1:1">1:1</option>
+              <option value="21:9">21:9</option>
+            </select>
+          </div>
+          <div>
+            <span class="group-label">Duration</span>
+            <div style="display:flex;gap:4px;align-items:center;">
+              <select id="gen-duration-unit" style="width:68px;">
+                <option value="auto" selected>Auto</option>
+                <option value="min">Min</option>
+                <option value="sec">Sec</option>
+              </select>
+              <input type="number" id="gen-duration" min="0.5" max="300" step="0.5" value="4" style="width:64px;" title="Auto-estimated from prompt, or switch unit to Min / Sec" />
+            </div>
+          </div>
+          <div>
+            <span class="group-label">Voiceover</span>
+            <select id="gen-voice-select">
+              <option value="">None (Silent)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+          <button id="btn-generate-video" class="btn btn-primary btn-generate">Generate Video</button>
+          <span id="gen-cost-badge" class="mono muted" style="font-size:10px;white-space:nowrap;">Voice &amp; Pics: FREE · Video: $0.99/s</span>
+        </div>
+      </div>
+
+      <div id="job-progress-bar" class="job-status-strip hidden">
+        <div class="progress-track"><div id="job-progress-fill" class="progress-fill"></div></div>
+        <span id="job-progress-text" class="mono">Preparing...</span>
+        <button id="btn-open-latest-clip" class="btn btn-sm hidden">Watch Clip</button>
+        <div id="job-error-actions" class="btn-row hidden">
+          <button id="btn-err-previz" class="btn btn-sm btn-primary">Run Storyboard Previz (Offline)</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
