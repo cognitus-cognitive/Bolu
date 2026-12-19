@@ -19,6 +19,7 @@ export const api = {
   listProjects: () => request("/api/projects"),
   createProject: (payload) =>
     request("/api/projects", { method: "POST", body: JSON.stringify(payload) }),
+  deleteProject: (projectId) => request(`/api/projects/${projectId}`, { method: "DELETE" }),
   listScenes: (projectId) => request(`/api/scenes?project_id=${projectId}`),
   saveScene: (payload) =>
     request("/api/scenes", { method: "POST", body: JSON.stringify(payload) }),
@@ -30,6 +31,7 @@ export const api = {
     request("/api/voices/synthesize", { method: "POST", body: JSON.stringify(payload) }),
   uploadVoice: (payload) =>
     request("/api/voices/upload", { method: "POST", body: JSON.stringify(payload) }),
+  deleteVoice: (voiceId) => request(`/api/voices/${voiceId}`, { method: "DELETE" }),
   listJobs: (projectId) => request(`/api/jobs?project_id=${projectId}`),
   getJob: (jobId) => request(`/api/jobs/${jobId}`),
   generateVideo: (payload) =>

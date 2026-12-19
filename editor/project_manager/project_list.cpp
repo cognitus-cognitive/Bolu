@@ -912,12 +912,22 @@ void ProjectList::_load_project_icon(int p_index) {
 	Ref<Texture2D> default_icon = get_editor_theme_icon(SNAME("DefaultProjectIcon"));
 	Ref<Texture2D> icon;
 	if (!item.icon.is_empty()) {
-		Ref<Image> img;
-		img.instantiate();
-		Error err = img->load(item.icon.replace_first("res://", item.path + "/"));
-		if (err == OK) {
-			img->resize(default_icon->get_width(), default_icon->get_height(), Image::INTERPOLATE_LANCZOS);
-			icon = ImageTexture::create_from_image(img);
+		String resolved_icon = item.icon.replace_first("res://", item.path + "/");
+		bool is_legacy_default = false;
+		if (resolved_icon.get_extension().to_lower() == "svg" && FileAccess::exists(resolved_icon)) {
+			String svg_txt = FileAccess::get_file_as_string(resolved_icon);
+			if (svg_txt.contains("#478cbf") && svg_txt.contains("M105 673")) {
+				is_legacy_default = true;
+			}
+		}
+		if (!is_legacy_default) {
+			Ref<Image> img;
+			img.instantiate();
+			Error err = img->load(resolved_icon);
+			if (err == OK) {
+				img->resize(default_icon->get_width(), default_icon->get_height(), Image::INTERPOLATE_LANCZOS);
+				icon = ImageTexture::create_from_image(img);
+			}
 		}
 	}
 	if (icon.is_null()) {

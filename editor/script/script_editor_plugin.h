@@ -149,6 +149,9 @@ class ScriptEditor : public PanelContainer {
 	};
 
 	HBoxContainer *menu_hb = nullptr;
+	LineEdit *bolu_ai_prompt = nullptr;
+	Label *bolu_ai_status = nullptr;
+	void _bolu_ai_assist(const String &p_mode);
 	MenuButton *file_menu = nullptr;
 	MenuButton *script_search_menu = nullptr;
 	MenuButton *debug_menu = nullptr;

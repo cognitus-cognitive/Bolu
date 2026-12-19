@@ -25,15 +25,18 @@
       <nav class="main-tabs" role="tablist">
         <button class="tab-btn active" data-tab="stage3d">3D Pose &amp; Animation</button>
         <button class="tab-btn" data-tab="sketch">2D Sketch</button>
+        <button class="tab-btn" data-tab="pictures">AI Pictures (FREE)</button>
         <button class="tab-btn" data-tab="voice">Voice Studio</button>
         <button class="tab-btn" data-tab="models">Models</button>
         <button class="tab-btn" data-tab="library">Clips Library <span id="clip-count-pill" class="pill">0</span></button>
-        <button class="tab-btn" data-tab="settings">Studio &amp; Storage</button>
+        <button class="tab-btn" data-tab="settings">Account, Wallet &amp; Studio</button>
       </nav>
 
       <div class="topbar-right">
+        <button id="wallet-pill" class="btn btn-sm" title="Click to open Account &amp; In-App Wallet">Wallet: $0.00</button>
         <select id="project-select" title="Active Project"></select>
         <button id="btn-new-project" class="btn btn-sm">+ Project</button>
+        <button id="btn-del-project" class="btn btn-sm" title="Delete Active Project">Delete Project</button>
         <span id="health-pill" class="status-pill">Connecting...</span>
       </div>
     </header>
@@ -248,6 +251,60 @@
         </div>
       </section>
 
+      <!-- TAB: AI PICTURES (FREE · CLOUDFLARE FLUX / LUCID) -->
+      <section id="tab-pictures" class="tab-pane">
+        <div class="voice-layout">
+          <div class="card">
+            <h3>AI Pictures &amp; Concept Art (FREE)</h3>
+            <p class="muted">Generate photorealistic pictures, storyboards, and game concept art for free — no wallet balance required.</p>
+            <div class="form-row">
+              <label>Picture Prompt</label>
+              <textarea id="pic-prompt" rows="4" placeholder="Describe your picture or game concept art... e.g. Dramatic sunset over a bustling Lagos market, warm golden 35mm cinema still"></textarea>
+            </div>
+            <div class="form-row" style="display:flex;gap:10px;">
+              <div style="flex:1;">
+                <label>Style</label>
+                <select id="pic-style">
+                  <option value="flux">Bolu Photorealistic</option>
+                  <option value="lucid">Bolu High Detail</option>
+                </select>
+              </div>
+              <div style="flex:1;">
+                <label>Aspect Ratio</label>
+                <select id="pic-aspect">
+                  <option value="16:9">16:9 (Widescreen)</option>
+                  <option value="1:1">1:1 (Square)</option>
+                  <option value="9:16">9:16 (Portrait / Mobile)</option>
+                  <option value="21:9">21:9 (Cinema)</option>
+                </select>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-gen-free-picture">Generate Free AI Picture</button>
+              <span id="pic-status" class="mono muted">Ready · FREE</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Latest Generated Picture</h3>
+            <div id="pic-preview-wrap" style="min-height:220px;display:flex;align-items:center;justify-content:center;background:#0b0f17;border-radius:8px;overflow:hidden;border:1px solid rgba(255,255,255,0.08);">
+              <span class="muted">Your free AI picture will appear here.</span>
+            </div>
+            <div class="btn-row" style="margin-top:10px;">
+              <a id="btn-pic-download" class="btn btn-sm hidden" download="bolu_picture.png">Download PNG</a>
+            </div>
+          </div>
+
+          <div class="card card-wide">
+            <div class="row-between" style="margin-bottom:8px;">
+              <h3 style="margin:0;">Generated Pictures Gallery</h3>
+              <button class="btn btn-sm" id="btn-pic-clear-all">Clear Gallery</button>
+            </div>
+            <div id="pic-gallery" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 3: VOICE STUDIO -->
       <section id="tab-voice" class="tab-pane">
         <div class="voice-layout">
@@ -339,24 +396,106 @@
           <div class="library-grid-wrap">
             <div class="panel-header panel-header-row">
               <span>Generated Videos &amp; Render History</span>
-              <button class="btn btn-sm" id="btn-clear-failed-jobs" title="Remove failed jobs from history">Clear Failed</button>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-sm" id="btn-clear-failed-jobs" title="Remove failed jobs from history">Clear Failed</button>
+                <button class="btn btn-sm" id="btn-clear-all-jobs" title="Delete all generated videos in this project">Delete All Videos</button>
+              </div>
             </div>
             <div id="jobs-grid" class="jobs-grid"></div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 5: STUDIO & STORAGE -->
+      <!-- TAB 5: ACCOUNT, WALLET & STUDIO -->
       <section id="tab-settings" class="tab-pane">
         <div class="settings-layout">
+          <div class="card">
+            <h3>Bolu Account &amp; In-App Wallet</h3>
+            <p class="muted">Sunny Voice, AI Pictures &amp; Offline Previz are <strong>FREE</strong>. Paid AI Video deducts <strong>$0.90/sec</strong> from your wallet (min <strong>$5.00</strong> per funding).</p>
+            <div id="auth-signed-out-box">
+              <div class="form-row">
+                <label>Email</label>
+                <input type="email" id="auth-email" placeholder="you@example.com" />
+              </div>
+              <div class="form-row">
+                <label>Display Name (for registration)</label>
+                <input type="text" id="auth-name" placeholder="Your creator name" />
+              </div>
+              <div class="form-row">
+                <label>Password (min 8 chars)</label>
+                <input type="password" id="auth-password" placeholder="••••••••" />
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" id="btn-auth-register">Register Account</button>
+                <button class="btn" id="btn-auth-login">Sign In</button>
+                <button class="btn btn-sm" id="btn-auth-forgot-toggle">Forgot Password?</button>
+              </div>
+              <div id="auth-forgot-box" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
+                <div class="form-row">
+                  <label>Reset Account Email</label>
+                  <div style="display:flex;gap:6px;">
+                    <input type="email" id="reset-email" placeholder="you@example.com" />
+                    <button class="btn btn-sm" id="btn-reset-send">Send Code</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label>6-Digit Reset Code</label>
+                  <input type="text" id="reset-code" placeholder="123456" maxlength="6" />
+                </div>
+                <div class="form-row">
+                  <label>New Password (min 8 chars)</label>
+                  <input type="password" id="reset-new-password" placeholder="••••••••" />
+                </div>
+                <button class="btn btn-primary btn-sm" id="btn-reset-confirm">Reset Password</button>
+              </div>
+            </div>
+            <div id="auth-signed-in-box" class="hidden">
+              <div class="row-between" style="margin-bottom:10px;">
+                <span id="auth-user-label" class="mono"></span>
+                <button class="btn btn-sm" id="btn-auth-logout">Sign Out</button>
+              </div>
+              <div class="form-row">
+                <label>In-App Wallet Balance</label>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <strong id="wallet-balance-display" style="font-size:20px;color:#d49442;">$0.00</strong>
+                  <button class="btn btn-sm" id="btn-wallet-refresh">Refresh</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <label>Fund Wallet Amount (USD · minimum $5.00)</label>
+                <div class="btn-row" style="margin-bottom:6px;">
+                  <button type="button" class="btn btn-sm wallet-preset" data-amt="5">$5</button>
+                  <button type="button" class="btn btn-sm wallet-preset" data-amt="10">$10</button>
+                  <button type="button" class="btn btn-sm wallet-preset" data-amt="25">$25</button>
+                  <button type="button" class="btn btn-sm wallet-preset" data-amt="50">$50</button>
+                </div>
+                <input type="number" id="wallet-topup-amount" min="5" step="1" value="5" />
+              </div>
+              <div class="btn-row" style="margin-bottom:8px;">
+                <button class="btn btn-primary" id="btn-wallet-fund">Fund Wallet via Square ($5+)</button>
+                <button class="btn" id="btn-sub-yearly">Pro Subscription ($25/year)</button>
+              </div>
+              <div id="wallet-pending-box" class="hidden" style="margin-top:8px;">
+                <div class="form-row">
+                  <label>Pending Square Order ID</label>
+                  <div style="display:flex;gap:6px;">
+                    <input type="text" id="wallet-order-id" readonly />
+                    <button class="btn btn-sm btn-primary" id="btn-wallet-confirm">Confirm Payment</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="auth-wallet-msg" class="mono muted" style="margin-top:8px;font-size:11px;"></div>
+          </div>
+
           <div class="card">
             <h3>Bolu Plan &amp; Pricing</h3>
             <p class="muted">Testing mode active — no license required yet. Production pricing:</p>
             <ul style="margin:8px 0 12px 18px; line-height:1.65; color:var(--text-muted, #cbd5e1);">
               <li><strong>Sunny Voice (24 kHz) &amp; Mic Recording:</strong> FREE</li>
-              <li><strong>AI Pictures, Concept Art &amp; Scene Director:</strong> FREE</li>
-              <li><strong>Bolu Pro Subscription:</strong> $25.00 / month</li>
-              <li><strong>AI Video &amp; Game Cutscene Generation:</strong> $0.99 / second</li>
+              <li><strong>AI Pictures, Offline Previz &amp; Scene Director:</strong> FREE</li>
+              <li><strong>Bolu Pro Subscription:</strong> $25.00 / year</li>
+              <li><strong>Bolu AI Video &amp; Game Cutscenes:</strong> $0.90 / second</li>
             </ul>
             <div class="form-row">
               <label>Default Cinema Style</label>
@@ -369,12 +508,6 @@
             </div>
             <button class="btn btn-primary" id="btn-save-settings">Save Preference</button>
             <span id="settings-save-msg" class="mono muted"></span>
-          </div>
-
-          <div class="card">
-            <h3>Local Project Storage</h3>
-            <p class="muted">Projects, 3D scenes, sketches, voices, and rendered clips are stored automatically on your computer.</p>
-            <pre id="diagnostics-pre" class="diag-box">Loading storage status...</pre>
           </div>
         </div>
       </section>
@@ -447,8 +580,11 @@
         </div>
 
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
-          <button id="btn-generate-video" class="btn btn-primary btn-generate">Generate Video</button>
-          <span id="gen-cost-badge" class="mono muted" style="font-size:10px;white-space:nowrap;">Voice &amp; Pics: FREE · Video: $0.99/s</span>
+          <div style="display:flex;gap:6px;">
+            <button id="btn-dock-free-picture" class="btn btn-accent">Generate Picture (FREE)</button>
+            <button id="btn-generate-video" class="btn btn-primary btn-generate">Generate Video</button>
+          </div>
+          <span id="gen-cost-badge" class="mono muted" style="font-size:10px;white-space:nowrap;">Voice &amp; Pics: FREE · Video: $0.90/s</span>
         </div>
       </div>
 
@@ -457,6 +593,8 @@
         <span id="job-progress-text" class="mono">Preparing...</span>
         <button id="btn-open-latest-clip" class="btn btn-sm hidden">Watch Clip</button>
         <div id="job-error-actions" class="btn-row hidden">
+          <button id="btn-err-fund-wallet" class="btn btn-sm btn-accent">Fund Wallet ($5+)</button>
+          <button id="btn-err-free-pic" class="btn btn-sm">Generate Free Picture</button>
           <button id="btn-err-previz" class="btn btn-sm btn-primary">Run Storyboard Previz (Offline)</button>
         </div>
       </div>

@@ -400,3 +400,18 @@ $RECYCLE.BIN/
 *.lnk
 *.generated.props
 /dist/
+
+# Bolu local data, secrets & wheel build outputs (NEVER commit)
+.env
+.env.*
+!.env.example
+.dev.vars
+.wrangler/
+tools/bolu_cinematic/data/
+tools/pypi_pkg/dist/
+tools/pypi_pkg/build/
+tools/pypi_pkg/src/*.egg-info/
+*.whl
+*.sqlite
+*.sqlite3
+*.db

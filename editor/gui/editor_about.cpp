@@ -57,10 +57,12 @@ void EditorAbout::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_TRANSLATION_CHANGED: {
 			_about_text_label->set_text(
-					String(U"© 2026 Cognitus Lab — Bólú Engine (AXIM-OS Exclusive).\n") +
-					String(U"2D & 3D Visual Creation Studio — Zero CUDA.\n"));
+					String(U"© 2026 Cognitus Lab — Bólú Engine.\n") +
+					String(U"2D & 3D Visual Creation Studio.\n"));
 
-			_project_manager_label->set_text(TTR("Project Manager", "Job Title"));
+			if (_project_manager_label) {
+				_project_manager_label->set_text(TTR("Project Manager", "Job Title"));
+			}
 
 			for (ItemList *il : name_lists) {
 				for (int i = 0; i < il->get_item_count(); i++) {
@@ -211,7 +213,7 @@ Label *EditorAbout::_create_section(Control *p_parent, const String &p_name, con
 }
 
 EditorAbout::EditorAbout() {
-	set_title(TTRC("About Bolu Engine (AXIM-OS)"));
+	set_title(String::utf8("About Bólú Engine"));
 	set_hide_on_ok(true);
 
 	VBoxContainer *vbc = memnew(VBoxContainer);
@@ -260,32 +262,11 @@ EditorAbout::EditorAbout() {
 		vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 		sc->add_child(vb);
 
-		_create_section(vb, TTRC("Project Founders"), AUTHORS_FOUNDERS, FLAG_SINGLE_COLUMN);
-		_create_section(vb, TTRC("Lead Developer"), AUTHORS_LEAD_DEVELOPERS);
-		// The section title will be updated in NOTIFICATION_TRANSLATION_CHANGED.
-		_project_manager_label = _create_section(vb, "", AUTHORS_PROJECT_MANAGERS, FLAG_EASTER_EGG);
-		_project_manager_label->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
-		_create_section(vb, TTRC("Developers"), AUTHORS_DEVELOPERS);
-	}
-
-	{
-		ScrollContainer *sc = memnew(ScrollContainer);
-		sc->set_name(TTRC("Donors"));
-		sc->set_v_size_flags(Control::SIZE_EXPAND);
-		tc->add_child(sc);
-
-		VBoxContainer *vb = memnew(VBoxContainer);
-		vb->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-		sc->add_child(vb);
-
-		_create_section(vb, TTRC("Patrons"), DONORS_PATRONS, FLAG_ALLOW_WEBSITE | FLAG_SINGLE_COLUMN);
-		_create_section(vb, TTRC("Platinum Sponsors"), DONORS_SPONSORS_PLATINUM, FLAG_ALLOW_WEBSITE);
-		_create_section(vb, TTRC("Gold Sponsors"), DONORS_SPONSORS_GOLD, FLAG_ALLOW_WEBSITE);
-		_create_section(vb, TTRC("Silver Sponsors"), DONORS_SPONSORS_SILVER, FLAG_ALLOW_WEBSITE);
-		_create_section(vb, TTRC("Diamond Members"), DONORS_MEMBERS_DIAMOND, FLAG_ALLOW_WEBSITE);
-		_create_section(vb, TTRC("Titanium Members"), DONORS_MEMBERS_TITANIUM, FLAG_ALLOW_WEBSITE);
-		_create_section(vb, TTRC("Platinum Members"), DONORS_MEMBERS_PLATINUM, FLAG_ALLOW_WEBSITE);
-		_create_section(vb, TTRC("Gold Members"), DONORS_MEMBERS_GOLD, FLAG_ALLOW_WEBSITE);
+		static const char *const BOLU_FOUNDERS[] = { "Cognitus Lab", nullptr };
+		static const char *const BOLU_TEAM[] = { "Cognitus Lab — Bólú Engine & Cinematic Studio Team", nullptr };
+		_create_section(vb, TTRC("Created By"), BOLU_FOUNDERS, FLAG_SINGLE_COLUMN);
+		_create_section(vb, TTRC("Engineering & Design"), BOLU_TEAM, FLAG_SINGLE_COLUMN);
+		_project_manager_label = nullptr;
 	}
 
 	// License.
@@ -296,7 +277,24 @@ EditorAbout::EditorAbout() {
 	license_text_label->set_name(TTRC("License"));
 	license_text_label->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	license_text_label->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	license_text_label->set_text(String::utf8(GODOT_LICENSE_TEXT));
+	license_text_label->set_text(String::utf8(
+			"BÓLÚ ENGINE COMMERCIAL SOFTWARE LICENSE\n"
+			"Copyright (c) 2026 Cognitus Lab. All Rights Reserved.\n"
+			"Website: https://cognitus.grrn.io\n\n"
+			"1. Commercial License Grant\n"
+			"Bólú Engine (including Bólú Game Creation and Bólú Cinematic Studio) is proprietary commercial software developed and licensed by Cognitus Lab. Subject to an active annual commercial subscription ($25.00 USD/year) and valid hardware-bound license key activation, Cognitus Lab grants you a limited, non-exclusive, non-transferable license to install and use Bólú Engine on one (1) authorized machine per license key for personal or commercial creative production.\n\n"
+			"2. Ownership of Created Works\n"
+			"You retain full ownership of the games, scripts, stories, artwork, audio, and videos you create using Bólú Engine. All creative project files are stored locally on your machine.\n\n"
+			"3. Paid Cloud Video & Included Services\n"
+			"Sunny Voice synthesis, AI Pictures, and AI Script/Story Assistant are included with your active subscription. Live AI Video generation is metered at $0.90 USD/second from your pre-funded in-app wallet ($5.00 minimum per top-up).\n\n"
+			"4. Restrictions\n"
+			"You may not redistribute, resell, sublicense, bypass license enforcement, or reverse-engineer Bólú Engine or its activation mechanisms without prior written consent from Cognitus Lab.\n\n"
+			"5. Official Legal Policies (Cognitus Lab)\n"
+			"- Website: https://cognitus.grrn.io\n"
+			"- Disclaimer: https://cognitus.grrn.io/disclaimer\n"
+			"- Terms and Conditions: https://cognitus.grrn.io/terms-and-conditions\n"
+			"- Terms of Use: https://cognitus.grrn.io/terms-of-use\n"
+			"- Privacy Policy: https://cognitus.grrn.io/privacy-policy\n"));
 	tc->add_child(license_text_label);
 
 	// Thirdparty License.
@@ -306,7 +304,7 @@ EditorAbout::EditorAbout() {
 	license_thirdparty->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	tc->add_child(license_thirdparty);
 
-	Label *tpl_label = memnew(Label(TTRC("Bolu Engine relies on a number of third-party free and open source libraries, all compatible with the terms of its MIT license. The following is an exhaustive list of all such third-party components with their respective copyright statements and license terms.")));
+	Label *tpl_label = memnew(Label(String::utf8("Bólú Engine links with the Godot Asset Store for community templates and user assets, and includes MIT-compatible third-party libraries.")));
 	tpl_label->set_focus_mode(Control::FOCUS_ACCESSIBILITY);
 	tpl_label->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	tpl_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);

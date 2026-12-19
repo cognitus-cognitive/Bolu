@@ -74,6 +74,7 @@ private:
 
 	// --- Tab 1: Story & Storyboard (Trelby-inspired) ---
 	TextEdit *script_edit = nullptr;
+	LineEdit *story_ai_prompt_edit = nullptr;
 	Tree *storyboard_tree = nullptr;
 	Vector<StoryShot> parsed_shots;
 
@@ -130,15 +131,25 @@ private:
 	String latest_vo_path;
 	Vector<MixerStrip> mixer_strips;
 
-	// --- Tab 5: AI Cinematic Studio & Game Asset Automation ---
+	// --- Tab 5: AI Cinematic Studio, Native Account, License & Wallet ---
 	TextEdit *ai_prompt_edit = nullptr;
 	SpinBox *ai_duration_spin = nullptr;
 	OptionButton *ai_aspect_option = nullptr;
 	OptionButton *ai_resolution_option = nullptr;
 	OptionButton *ai_voice_option = nullptr;
+	LineEdit *ai_email_edit = nullptr;
+	LineEdit *ai_username_edit = nullptr;
+	LineEdit *ai_password_edit = nullptr;
+	LineEdit *ai_reset_code_edit = nullptr;
+	LineEdit *ai_new_password_edit = nullptr;
 	LineEdit *ai_license_edit = nullptr;
+	SpinBox *ai_wallet_fund_spin = nullptr;
+	LineEdit *ai_order_id_edit = nullptr;
 	Label *ai_cost_label = nullptr;
+	Label *ai_wallet_label = nullptr;
 	Label *ai_billing_status_label = nullptr;
+	String active_account_email;
+	double active_wallet_usd = 0.0;
 
 	// --- Deliver / Export Bar (DaVinci Resolve Deliver-inspired) ---
 	LineEdit *export_path_edit = nullptr;
@@ -166,6 +177,7 @@ private:
 	void _refresh_storyboard_tree();
 	void _on_imprint_to_scene();
 	void _on_ai_imprint_mcp();
+	void _on_story_ai_assist(const String &p_mode);
 
 	// Video Recording & Timeline Editor
 	void _build_edit_tab(TabContainer *p_tabs);
@@ -212,7 +224,7 @@ private:
 	void _on_mixer_mute_toggled(bool p_muted, int p_strip_idx);
 	void _on_mixer_solo_toggled(bool p_solo, int p_strip_idx);
 
-	// AI Cinematic Studio & Game Automation (Tab 5)
+	// AI Cinematic Studio & Native Account / License / Wallet (Tab 5)
 	void _build_ai_studio_tab(TabContainer *p_tabs);
 	void _on_launch_ai_cinematic_studio();
 	void _on_ai_duration_changed(double p_val);
@@ -220,6 +232,15 @@ private:
 	void _on_ai_generate_voice();
 	void _on_ai_generate_picture();
 	void _on_ai_generate_video();
+	void _on_ai_register();
+	void _on_ai_login();
+	void _on_ai_logout();
+	void _on_ai_forgot_password();
+	void _on_ai_reset_password();
+	void _on_ai_refresh_wallet();
+	void _on_ai_fund_wallet();
+	void _on_ai_confirm_payment();
+	void _on_ai_activate_license();
 	void _on_ai_check_billing();
 	void _on_ai_open_subscription();
 

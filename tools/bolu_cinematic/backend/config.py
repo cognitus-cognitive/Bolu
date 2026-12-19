@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 
-DEFAULT_BOLU_CLOUD_URL = "https://bolu-cinematic-worker.support-team-461.workers.dev"
+DEFAULT_BOLU_CLOUD_URL = "https://bolu.grrn.ng"
 
 
 def get_bolu_cloud_url() -> str:

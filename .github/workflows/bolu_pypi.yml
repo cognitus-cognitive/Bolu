@@ -1,0 +1,128 @@
+name: Bolu Engine Obfuscated PyPI Wheels (Windows / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_pypi:
+        description: "Upload binary wheels (.whl only, no sdist) to PyPI"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  wheel-macos:
+    name: macOS ARM64 Obfuscated Wheel (Zero Source)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --upgrade pip scons cython setuptools build twine
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust AXIM-OS Gate
+        working-directory: modules/axim_os/rust_gate
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: cargo build --release
+      - name: Build Stripped Native Bolu Engine (macOS ARM64)
+        run: python3 -m SCons platform=macos arch=arm64 target=editor optimize=size debug_symbols=no accesskit=no angle=no -j$(sysctl -n hw.ncpu)
+      - name: Build & Audit Zero-Source Obfuscated Wheel
+        run: python3 tools/pypi_pkg/build_obfuscated_wheel.py
+      - name: Verify Wheel Metadata (twine check)
+        run: twine check tools/pypi_pkg/dist/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos-arm64
+          path: tools/pypi_pkg/dist/*.whl
+
+  wheel-windows:
+    name: Windows x86_64 Obfuscated Wheel (Zero Source)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --upgrade pip scons cython setuptools build twine
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust AXIM-OS Gate
+        working-directory: modules/axim_os/rust_gate
+        run: cargo build --release
+      - name: Build Stripped Native Bolu Engine (Windows x86_64)
+        run: python -m SCons platform=windows arch=x86_64 target=editor optimize=size debug_symbols=no -j%NUMBER_OF_PROCESSORS%
+      - name: Build & Audit Zero-Source Obfuscated Wheel
+        run: python tools/pypi_pkg/build_obfuscated_wheel.py
+      - name: Verify Wheel Metadata (twine check)
+        run: twine check tools/pypi_pkg/dist/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-windows-amd64
+          path: tools/pypi_pkg/dist/*.whl
+
+  wheel-linux:
+    name: Linux x86_64 Obfuscated Wheel (Zero Source)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libx11-dev libxcursor-dev libxinerama-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libpulse-dev libudev-dev libxi-dev \
+            libxrandr-dev libwayland-dev libfontconfig1-dev patchelf
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --upgrade pip scons cython setuptools build twine
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust AXIM-OS Gate
+        working-directory: modules/axim_os/rust_gate
+        run: cargo build --release
+      - name: Build Stripped Native Bolu Engine (Linux x86_64)
+        run: python3 -m SCons platform=linuxbsd arch=x86_64 target=editor optimize=size debug_symbols=no -j$(nproc)
+      - name: Build & Audit Zero-Source Obfuscated Wheel
+        run: python3 tools/pypi_pkg/build_obfuscated_wheel.py
+      - name: Verify Wheel Metadata (twine check)
+        run: twine check tools/pypi_pkg/dist/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux-x86_64
+          path: tools/pypi_pkg/dist/*.whl
+
+  publish-pypi:
+    if: github.event.inputs.publish_pypi == 'true' || startsWith(github.ref, 'refs/tags/v')
+    needs: [wheel-macos, wheel-windows, wheel-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-wheels
+          merge-multiple: true
+      - name: Final Zero-Source Gate Before PyPI Upload
+        run: |
+          python3 - <<'EOF'
+          import zipfile, pathlib, sys
+          bad_exts = {".py", ".pyc", ".c", ".cpp", ".h", ".env"}
+          wheels = list(pathlib.Path("dist-wheels").glob("*.whl"))
+          assert len(wheels) == 3, f"Expected 3 wheels (win/mac/linux), got {len(wheels)}"
+          for w in wheels:
+              with zipfile.ZipFile(w) as zf:
+                  bad = [n for n in zf.namelist() if pathlib.Path(n.lower()).suffix in bad_exts]
+                  if bad:
+                      sys.exit(f"BLOCKED: {w.name} contains source files: {bad[:5]}")
+              print(f"VERIFIED ZERO-SOURCE: {w.name}")
+          EOF
+      - name: Publish Binary Wheels ONLY to PyPI (No sdist)
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          pip install twine
+          twine upload --skip-existing dist-wheels/*.whl

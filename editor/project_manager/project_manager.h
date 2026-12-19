@@ -39,6 +39,7 @@ class EditorAssetLibrary;
 class EditorFileDialog;
 class EditorTitleBar;
 class HFlowContainer;
+class ItemList;
 class LineEdit;
 class MarginContainer;
 class OptionButton;
@@ -48,7 +49,11 @@ class ProjectDialog;
 class ProjectList;
 class QuickSettingsDialog;
 class RichTextLabel;
+class SpinBox;
 class TabContainer;
+class TextEdit;
+class TextureRect;
+class Timer;
 class VBoxContainer;
 
 class ProjectManager : public Control {
@@ -96,6 +101,7 @@ class ProjectManager : public Control {
 
 	enum MainViewTab {
 		MAIN_VIEW_PROJECTS,
+		MAIN_VIEW_CINEMATIC,
 		MAIN_VIEW_ASSETLIB,
 		MAIN_VIEW_MAX
 	};
@@ -112,7 +118,76 @@ class ProjectManager : public Control {
 	void _select_main_view(int p_id);
 
 	VBoxContainer *local_projects_vb = nullptr;
+	ScrollContainer *bolu_cinematic_view = nullptr;
 	EditorAssetLibrary *asset_library = nullptr;
+
+	// --- First-Launch 1-Year License Activation Gate & Native Bolu Cinematic Studio ---
+	ScrollContainer *license_gate_panel = nullptr;
+	LineEdit *gate_email_edit = nullptr;
+	LineEdit *gate_username_edit = nullptr;
+	LineEdit *gate_password_edit = nullptr;
+	LineEdit *gate_recovery_edit = nullptr;
+	LineEdit *gate_new_pw_edit = nullptr;
+	LineEdit *gate_license_edit = nullptr;
+	CheckBox *gate_terms_checkbox = nullptr;
+	SpinBox *gate_wallet_spin = nullptr;
+	PanelContainer *gate_notice_panel = nullptr;
+	Label *gate_status_label = nullptr;
+
+	AcceptDialog *square_overlay_dialog = nullptr;
+	Timer *square_poll_timer = nullptr;
+	String pending_square_order_id;
+	String pending_square_kind;
+	bool pending_square_from_gate = true;
+
+	TextEdit *cine_prompt_edit = nullptr;
+	SpinBox *cine_duration_spin = nullptr;
+	OptionButton *cine_aspect_option = nullptr;
+	OptionButton *cine_res_option = nullptr;
+	OptionButton *cine_voice_option = nullptr;
+	SpinBox *cine_wallet_spin = nullptr;
+	Label *cine_wallet_label = nullptr;
+	Label *cine_cost_label = nullptr;
+	RichTextLabel *cine_log = nullptr;
+	TextureRect *cine_pic_preview = nullptr;
+	ItemList *cine_media_list = nullptr;
+	String cine_last_voice_path;
+	Button *sign_out_button = nullptr;
+
+	String bolu_account_email;
+	String bolu_license_key;
+	double bolu_wallet_usd = 0.0;
+	bool bolu_license_verified = false;
+
+	String _resolve_bolu_bridge() const;
+	String _ensure_bolu_media_dir(const String &p_sub) const;
+	void _cine_log(const String &p_msg);
+	void _build_license_gate_panel();
+	void _build_bolu_cinematic_home();
+	bool _check_saved_license_on_startup();
+	void _unlock_bolu_home();
+	void _show_gate_notice(const String &p_msg, bool p_is_warning = true);
+	void _on_bolu_sign_out();
+	void _on_cine_open_full_stage(const String &p_tab);
+	void _on_cine_refresh_media_list();
+	void _on_cine_open_selected_media();
+	void _on_cine_delete_selected_media();
+	void _on_cine_play_last_voice();
+	void _start_square_payment_overlay(const String &p_order_id, const String &p_pay_url, const String &p_kind, bool p_from_gate);
+	void _on_square_poll_tick();
+	void _on_square_overlay_closed();
+	void _on_gate_register();
+	void _on_gate_login();
+	void _on_gate_reset_pw();
+	void _on_gate_pay_yearly();
+	void _on_gate_fund_wallet(bool p_from_gate);
+	void _on_gate_activate_license();
+	void _on_cine_refresh_wallet();
+	void _on_cine_duration_changed(double p_val);
+	void _on_cine_story_assist(const String &p_mode);
+	void _on_cine_gen_voice();
+	void _on_cine_gen_picture();
+	void _on_cine_gen_video();
 
 	EditorAbout *about_dialog = nullptr;
 

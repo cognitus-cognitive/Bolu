@@ -518,6 +518,19 @@ def make_handler(ctx: StudioContext):
                                 except OSError:
                                     pass
                     return self._send_json({"deleted": ok})
+            if path.startswith("/api/voices/"):
+                vid_str = path[len("/api/voices/") :]
+                if vid_str.isdigit():
+                    voice = ctx.db.get_voice(int(vid_str))
+                    ok = ctx.db.delete_voice(int(vid_str))
+                    if ok and voice:
+                        mp = ctx.resolve_media_or_data_path(voice.get("file_path") or "")
+                        if mp and mp.exists() and mp.is_file():
+                            try:
+                                mp.unlink()
+                            except OSError:
+                                pass
+                    return self._send_json({"deleted": ok})
             return self._send_json({"error": "Not found"}, status=404)
 
     return BoluStudioHandler

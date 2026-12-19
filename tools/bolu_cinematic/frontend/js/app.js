@@ -4,7 +4,16 @@ import { SketchController } from "./sketch.js";
 import { VoiceController } from "./voice.js";
 import { ModelsCatalogController } from "./models.js";
 
+const CLOUD_API_URL = "https://bolu.grrn.ng";
+const MIN_WALLET_TOPUP_USD = 5.0;
+const VIDEO_RATE_PER_SEC = 0.90;
+
 const state = {
+  accountEmail: localStorage.getItem("bolu_account_email") || "",
+  accountName: localStorage.getItem("bolu_account_name") || "",
+  licenseKey: localStorage.getItem("bolu_license_key") || "",
+  walletBalanceUsd: 0.0,
+  pendingOrderId: "",
   projectId: null,
   projects: [],
   scenes: [],
@@ -79,8 +88,8 @@ function updateGenCostBadge() {
     return;
   }
   const sec = Math.max(1, Math.round(getEffectiveDurationSec()));
-  const est = (sec * 0.99).toFixed(2);
-  badge.textContent = `Est. ${sec}s · $${est} ($0.99/s · Voice/Pics FREE)`;
+  const est = (sec * 0.90).toFixed(2);
+  badge.textContent = `Est. ${sec}s · $${est} ($0.90/s · Voice/Pics FREE)`;
 }
 
 function getEffectiveDurationSec() {
@@ -262,7 +271,7 @@ async function refreshHealthAndSettings() {
 
   $("set-video-engine").value = activeEngine;
   $("gen-video-engine").value = activeEngine;
-  $("diagnostics-pre").textContent = JSON.stringify(health, null, 2);
+  if ($("diagnostics-pre")) $("diagnostics-pre").textContent = "";
   if (modelsCtrl) {
     modelsCtrl.setCatalog(modelsRes.models || [], { ...modelsRes.active, video_engine: activeEngine });
   }
@@ -372,7 +381,10 @@ function renderVoiceLists() {
           <div class="muted mono">${escapeHtml(v.voice_profile)} · ${v.sample_rate} Hz · ${Number(v.duration_sec).toFixed(2)}s</div>
         </div>
         <audio controls src="${v.file_path}"></audio>
-        <button class="btn btn-sm btn-accent" data-attach-voice="${v.id}">Attach to Video</button>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm btn-accent" data-attach-voice="${v.id}">Attach to Video</button>
+          <button class="btn btn-sm" data-del-voice="${v.id}">Delete</button>
+        </div>
       </div>`
     )
     .join("");
@@ -382,6 +394,14 @@ function renderVoiceLists() {
       $("gen-voice-select").value = btn.dataset.attachVoice;
       btn.textContent = "Attached ✓";
       setTimeout(() => (btn.textContent = "Attach to Video"), 1200);
+    });
+  });
+
+  list.querySelectorAll("[data-del-voice]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Delete this voice track?")) return;
+      await api.deleteVoice(Number(btn.dataset.delVoice));
+      await refreshProjectAssets();
     });
   });
 }
@@ -415,7 +435,7 @@ function renderJobsLibrary() {
                    <a class="btn btn-sm" href="${j.output_video_path}" download>MP4</a>`
                 : ""
             }
-            <button class="btn btn-sm" data-del-job="${j.id}">Del</button>
+            <button class="btn btn-sm" data-del-job="${j.id}">Delete</button>
           </div>
         </div>
       </div>`;
@@ -846,6 +866,27 @@ function initVoiceUI() {
 // --- Video Generation & Polling ---
 async function triggerGenerate(overrideKind) {
   const inputKind = overrideKind || $("gen-input-kind").value;
+  const videoEngine = $("gen-video-engine").value;
+  const effectiveSec = getEffectiveDurationSec();
+
+  // Enforce In-App Wallet balance ($0.90/sec) for Paid AI Video before rendering
+  if (videoEngine !== "storyboard_previz") {
+    const neededUsd = Number((Math.max(1, Math.min(15, Math.round(effectiveSec))) * VIDEO_RATE_PER_SEC).toFixed(2));
+    if (state.accountEmail) {
+      await refreshWalletBalance();
+    }
+    if (!state.accountEmail || state.walletBalanceUsd < neededUsd) {
+      const bar = $("job-progress-bar");
+      const fill = $("job-progress-fill");
+      bar.classList.remove("hidden");
+      bar.classList.add("error");
+      fill.style.width = "100%";
+      $("job-progress-text").textContent = `Your credit is low, fund your wallet. (Balance: $${state.walletBalanceUsd.toFixed(2)}, needed: $${neededUsd.toFixed(2)} @ $0.90/sec — min funding $5.00)`;
+      $("job-error-actions").classList.remove("hidden");
+      return;
+    }
+  }
+
   let framesB64 = [];
   if (inputKind === "stage_3d" && stage3d) {
     framesB64 = stage3d.captureAnimationFrames(10);
@@ -928,6 +969,368 @@ function pollJob(jobId, inputKind) {
   }, 450);
 }
 
+function initPicturesUI() {
+  const gallery = [];
+  const renderGallery = () => {
+    const el = $("pic-gallery");
+    if (!el) return;
+    if (!gallery.length) {
+      el.innerHTML = `<div class="muted">No pictures generated yet. Enter a prompt above and click Generate Free AI Picture.</div>`;
+      return;
+    }
+    el.innerHTML = gallery
+      .map(
+        (item, idx) => `
+        <div class="job-card" style="padding:8px;">
+          <img src="${item.url}" alt="AI Picture" style="width:100%;height:130px;object-fit:cover;border-radius:6px;" />
+          <div class="muted" style="font-size:11px;margin:6px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(item.prompt)}">${escapeHtml(item.prompt)}</div>
+          <div class="btn-row">
+            <a class="btn btn-sm btn-primary" href="${item.url}" download="bolu_pic_${idx + 1}.png">Save</a>
+            <button class="btn btn-sm" data-del-pic="${idx}">Delete</button>
+          </div>
+        </div>`
+      )
+      .join("");
+    el.querySelectorAll("[data-del-pic]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.delPic);
+        if (gallery[i]) URL.revokeObjectURL(gallery[i].url);
+        gallery.splice(i, 1);
+        renderGallery();
+      });
+    });
+  };
+
+  if ($("btn-pic-clear-all")) {
+    $("btn-pic-clear-all").addEventListener("click", () => {
+      while (gallery.length) URL.revokeObjectURL(gallery.pop().url);
+      renderGallery();
+    });
+  }
+
+  if ($("btn-gen-free-picture")) {
+    $("btn-gen-free-picture").addEventListener("click", async () => {
+      const prompt = ($("pic-prompt").value || "").trim();
+      if (!prompt) {
+        $("pic-status").textContent = "Enter a prompt first.";
+        return;
+      }
+      const btn = $("btn-gen-free-picture");
+      btn.disabled = true;
+      $("pic-status").textContent = "Generating FREE AI Picture...";
+      try {
+        const res = await fetch(`${CLOUD_API_URL}/v1/cinema/frame`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            style: $("pic-style").value,
+            aspect_ratio: $("pic-aspect").value,
+          }),
+        });
+        if (!res.ok) {
+          const errTxt = await res.text();
+          throw new Error(errTxt.slice(0, 200));
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        $("pic-preview-wrap").innerHTML = `<img src="${url}" alt="Generated Picture" style="width:100%;max-height:360px;object-fit:contain;" />`;
+        const dl = $("btn-pic-download");
+        if (dl) {
+          dl.href = url;
+          dl.classList.remove("hidden");
+        }
+        gallery.unshift({ url, prompt });
+        renderGallery();
+        $("pic-status").textContent = "Done · FREE ($0.00)";
+      } catch (err) {
+        $("pic-status").textContent = `Error: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+  const openAndGenerateFreePic = () => {
+    const dockPrompt = ($("gen-prompt") && $("gen-prompt").value || "").trim();
+    if (dockPrompt && $("pic-prompt")) $("pic-prompt").value = dockPrompt;
+    if ($("gen-aspect") && $("pic-aspect")) $("pic-aspect").value = $("gen-aspect").value;
+    const tabBtn = document.querySelector('[data-tab="pictures"]');
+    if (tabBtn) tabBtn.click();
+    if (dockPrompt && $("btn-gen-free-picture")) $("btn-gen-free-picture").click();
+  };
+  if ($("btn-dock-free-picture")) $("btn-dock-free-picture").addEventListener("click", openAndGenerateFreePic);
+  if ($("btn-err-free-pic")) $("btn-err-free-pic").addEventListener("click", openAndGenerateFreePic);
+
+  renderGallery();
+}
+
+// --- Account Registration, Sign-In & In-App Wallet ($5+ min via Square) ---
+function updateWalletUI() {
+  const pill = $("wallet-pill");
+  if (pill) {
+    pill.textContent = state.accountEmail
+      ? `Wallet: $${state.walletBalanceUsd.toFixed(2)}`
+      : "Sign In · Wallet: $0.00";
+  }
+  const balEl = $("wallet-balance-display");
+  if (balEl) balEl.textContent = `$${state.walletBalanceUsd.toFixed(2)}`;
+  const signedIn = Boolean(state.accountEmail);
+  if ($("auth-signed-out-box")) $("auth-signed-out-box").classList.toggle("hidden", signedIn);
+  if ($("auth-signed-in-box")) $("auth-signed-in-box").classList.toggle("hidden", !signedIn);
+  if ($("auth-user-label") && signedIn) {
+    $("auth-user-label").textContent = `${state.accountName || state.accountEmail} (${state.accountEmail})`;
+  }
+}
+
+async function refreshWalletBalance() {
+  if (!state.accountEmail) {
+    state.walletBalanceUsd = 0.0;
+    updateWalletUI();
+    return;
+  }
+  try {
+    const res = await fetch(`${CLOUD_API_URL}/v1/wallet/balance`, {
+      headers: { "X-Bolu-Account": state.accountEmail, ...(state.licenseKey ? { "X-Bolu-License": state.licenseKey } : {}) },
+    });
+    const data = await res.json();
+    if (res.ok && typeof data.balance_usd === "number") {
+      state.walletBalanceUsd = data.balance_usd;
+    }
+  } catch (_) {}
+  updateWalletUI();
+}
+
+function initAccountAndWalletUI() {
+  const setMsg = (msg) => {
+    if ($("auth-wallet-msg")) $("auth-wallet-msg").textContent = msg;
+  };
+
+  if ($("wallet-pill")) {
+    $("wallet-pill").addEventListener("click", () => {
+      const btn = document.querySelector('[data-tab="settings"]');
+      if (btn) btn.click();
+    });
+  }
+  if ($("btn-err-fund-wallet")) {
+    $("btn-err-fund-wallet").addEventListener("click", () => {
+      const btn = document.querySelector('[data-tab="settings"]');
+      if (btn) btn.click();
+    });
+  }
+
+  document.querySelectorAll(".wallet-preset").forEach((b) => {
+    b.addEventListener("click", () => {
+      if ($("wallet-topup-amount")) $("wallet-topup-amount").value = b.dataset.amt;
+    });
+  });
+
+  if ($("btn-auth-register")) {
+    $("btn-auth-register").addEventListener("click", async () => {
+      const email = ($("auth-email").value || "").trim();
+      const display_name = ($("auth-name").value || "").trim();
+      const password = $("auth-password").value || "";
+      setMsg("Registering account...");
+      try {
+        const res = await fetch(`${CLOUD_API_URL}/v1/auth/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, display_name, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Registration failed");
+        state.accountEmail = data.user.email;
+        state.accountName = data.user.display_name || data.user.email;
+        state.walletBalanceUsd = Number(data.user.wallet_balance_usd || 0);
+        localStorage.setItem("bolu_account_email", state.accountEmail);
+        localStorage.setItem("bolu_account_name", state.accountName);
+        updateWalletUI();
+        setMsg("Account registered! Sunny Voice & AI Pictures are FREE. Fund your wallet ($5 min) for paid AI Video ($0.90/sec).");
+      } catch (err) {
+        setMsg(`Error: ${err.message}`);
+      }
+    });
+  }
+
+  if ($("btn-auth-login")) {
+    $("btn-auth-login").addEventListener("click", async () => {
+      const email = ($("auth-email").value || "").trim();
+      const password = $("auth-password").value || "";
+      setMsg("Signing in...");
+      try {
+        const res = await fetch(`${CLOUD_API_URL}/v1/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Sign-in failed");
+        state.accountEmail = data.user.email;
+        state.accountName = data.user.display_name || data.user.email;
+        state.licenseKey = data.user.license_key || "";
+        state.walletBalanceUsd = Number(data.user.wallet_balance_usd || 0);
+        localStorage.setItem("bolu_account_email", state.accountEmail);
+        localStorage.setItem("bolu_account_name", state.accountName);
+        localStorage.setItem("bolu_license_key", state.licenseKey);
+        updateWalletUI();
+        setMsg(`Signed in! Wallet balance: $${state.walletBalanceUsd.toFixed(2)}`);
+      } catch (err) {
+        setMsg(`Error: ${err.message}`);
+      }
+    });
+  }
+
+  if ($("btn-auth-forgot-toggle")) {
+    $("btn-auth-forgot-toggle").addEventListener("click", () => {
+      const box = $("auth-forgot-box");
+      if (box) {
+        box.classList.toggle("hidden");
+        if (!box.classList.contains("hidden") && $("auth-email") && $("reset-email") && !$("reset-email").value) {
+          $("reset-email").value = $("auth-email").value.trim();
+        }
+      }
+    });
+  }
+
+  if ($("btn-reset-send")) {
+    $("btn-reset-send").addEventListener("click", async () => {
+      const email = ($("reset-email").value || "").trim();
+      setMsg("Requesting password reset code...");
+      try {
+        const res = await fetch(`${CLOUD_API_URL}/v1/auth/forgot-password`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not send reset code");
+        if (data.reset_code && $("reset-code")) {
+          $("reset-code").value = data.reset_code;
+          setMsg(`Reset code generated: ${data.reset_code} (valid 15 min). Enter your new password and click Reset Password.`);
+        } else {
+          setMsg(data.message || "Reset code sent to your email.");
+        }
+      } catch (err) {
+        setMsg(`Error: ${err.message}`);
+      }
+    });
+  }
+
+  if ($("btn-reset-confirm")) {
+    $("btn-reset-confirm").addEventListener("click", async () => {
+      const email = ($("reset-email").value || "").trim();
+      const code = ($("reset-code").value || "").trim();
+      const new_password = $("reset-new-password").value || "";
+      setMsg("Updating password...");
+      try {
+        const res = await fetch(`${CLOUD_API_URL}/v1/auth/reset-password`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, code, new_password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Password reset failed");
+        if ($("auth-forgot-box")) $("auth-forgot-box").classList.add("hidden");
+        if ($("auth-email")) $("auth-email").value = email;
+        if ($("auth-password")) $("auth-password").value = "";
+        setMsg(data.message || "Password reset! Sign in with your new password.");
+      } catch (err) {
+        setMsg(`Error: ${err.message}`);
+      }
+    });
+  }
+
+  if ($("btn-auth-logout")) {
+    $("btn-auth-logout").addEventListener("click", () => {
+      state.accountEmail = "";
+      state.accountName = "";
+      state.licenseKey = "";
+      state.walletBalanceUsd = 0.0;
+      localStorage.removeItem("bolu_account_email");
+      localStorage.removeItem("bolu_account_name");
+      localStorage.removeItem("bolu_license_key");
+      updateWalletUI();
+      setMsg("Signed out.");
+    });
+  }
+
+  if ($("btn-wallet-refresh")) {
+    $("btn-wallet-refresh").addEventListener("click", refreshWalletBalance);
+  }
+
+  const startSquareCheckout = async (kind, amountUsd) => {
+    if (!state.accountEmail) {
+      setMsg("Please register or sign in first.");
+      return;
+    }
+    if (kind === "topup" && (!Number.isFinite(amountUsd) || amountUsd < MIN_WALLET_TOPUP_USD)) {
+      setMsg("Minimum wallet funding amount is $5.00 per payment.");
+      return;
+    }
+    setMsg("Creating Square Checkout link...");
+    try {
+      const res = await fetch(`${CLOUD_API_URL}/v1/billing/checkout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Bolu-Account": state.accountEmail },
+        body: JSON.stringify({
+          kind,
+          amount_usd: amountUsd,
+          customer_email: state.accountEmail,
+          license_key: state.licenseKey,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.checkout_url) throw new Error(data.error || "Checkout failed");
+      state.pendingOrderId = data.order_id || "";
+      if ($("wallet-order-id")) $("wallet-order-id").value = state.pendingOrderId;
+      if ($("wallet-pending-box")) $("wallet-pending-box").classList.remove("hidden");
+      window.open(data.checkout_url, "_blank", "noopener");
+      setMsg(`Opened Square Checkout ($${Number(data.amount_usd).toFixed(2)}). After paying, click "Confirm Payment".`);
+    } catch (err) {
+      setMsg(`Checkout error: ${err.message}`);
+    }
+  };
+
+  if ($("btn-wallet-fund")) {
+    $("btn-wallet-fund").addEventListener("click", () => {
+      const amt = parseFloat(($("wallet-topup-amount") && $("wallet-topup-amount").value) || "5");
+      startSquareCheckout("topup", amt);
+    });
+  }
+
+  if ($("btn-sub-yearly")) {
+    $("btn-sub-yearly").addEventListener("click", () => startSquareCheckout("subscription", 25));
+  }
+
+  if ($("btn-wallet-confirm")) {
+    $("btn-wallet-confirm").addEventListener("click", async () => {
+      const orderId = ($("wallet-order-id").value || state.pendingOrderId || "").trim();
+      if (!orderId) return;
+      setMsg("Confirming Square payment...");
+      try {
+        const res = await fetch(`${CLOUD_API_URL}/v1/billing/confirm`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ order_id: orderId }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.paid) throw new Error(data.message || data.error || "Payment not completed yet");
+        if (data.license_key) {
+          state.licenseKey = data.license_key;
+          localStorage.setItem("bolu_license_key", state.licenseKey);
+        }
+        await refreshWalletBalance();
+        if ($("wallet-pending-box")) $("wallet-pending-box").classList.add("hidden");
+        setMsg(`Payment confirmed! Wallet balance is now $${state.walletBalanceUsd.toFixed(2)}.`);
+      } catch (err) {
+        setMsg(`Confirm note: ${err.message}`);
+      }
+    });
+  }
+
+  updateWalletUI();
+  if (state.accountEmail) refreshWalletBalance();
+}
+
 // --- Boot ---
 async function boot() {
   initTabsAndSplitters();
@@ -948,7 +1351,9 @@ async function boot() {
   await refreshProjects();
   initStage3DUI();
   initSketchUI();
+  initPicturesUI();
   initVoiceUI();
+  initAccountAndWalletUI();
   await refreshProjectAssets();
 
   $("project-select").addEventListener("change", async (e) => {
@@ -964,6 +1369,34 @@ async function boot() {
     await refreshProjects();
     await refreshProjectAssets();
   });
+
+  if ($("btn-del-project")) {
+    $("btn-del-project").addEventListener("click", async () => {
+      const cur = state.projects.find((p) => p.id === state.projectId);
+      if (!cur) return;
+      if (!confirm(`Delete project "${cur.name}" and all its saved scenes, sketches, voices, and clips?`)) return;
+      await api.deleteProject(cur.id);
+      state.projectId = null;
+      await refreshProjects();
+      if (!state.projects.length) {
+        const { project } = await api.createProject({ name: "Bolu Film 1" });
+        state.projectId = project.id;
+        await refreshProjects();
+      }
+      await refreshProjectAssets();
+    });
+  }
+
+  if ($("btn-clear-all-jobs")) {
+    $("btn-clear-all-jobs").addEventListener("click", async () => {
+      if (!state.jobs.length) return;
+      if (!confirm(`Delete all ${state.jobs.length} generated video(s) in this project?`)) return;
+      for (const j of state.jobs) {
+        await api.deleteJob(j.id);
+      }
+      await refreshProjectAssets();
+    });
+  }
 
   $("btn-generate-video").addEventListener("click", () => {
     syncMotionPrompt();

@@ -3807,6 +3807,102 @@ void ScriptEditor::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("script_close", PropertyInfo(Variant::OBJECT, "script", PROPERTY_HINT_RESOURCE_TYPE, Script::get_class_static())));
 }
 
+void ScriptEditor::_bolu_ai_assist(const String &p_mode) {
+	const String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
+	const String proj_dir = ProjectSettings::get_singleton()->globalize_path("res://");
+	Vector<String> candidates;
+	candidates.push_back(exe_dir.path_join("../tools/bolu_cinematic/bolu_engine_bridge.py").simplify_path());
+	candidates.push_back(exe_dir.path_join("../../tools/bolu_cinematic/bolu_engine_bridge.py").simplify_path());
+	candidates.push_back(exe_dir.path_join("../Resources/bolu_cinematic/bolu_engine_bridge.py").simplify_path());
+	candidates.push_back(proj_dir.path_join("tools/bolu_cinematic/bolu_engine_bridge.py").simplify_path());
+	String bridge;
+	for (const String &c : candidates) {
+		if (FileAccess::exists(c)) {
+			bridge = c;
+			break;
+		}
+	}
+	if (bridge.is_empty()) {
+		if (bolu_ai_status) {
+			bolu_ai_status->set_text("Bridge not found");
+		}
+		return;
+	}
+
+	String prompt = bolu_ai_prompt ? bolu_ai_prompt->get_text().strip_edges() : String();
+	CodeEdit *code_edit = nullptr;
+	String current_code;
+	if (TextEditorBase *teb = Object::cast_to<TextEditorBase>(_get_current_editor())) {
+		if (CodeTextEditor *cte = teb->get_code_editor()) {
+			code_edit = cte->get_text_editor();
+			if (code_edit) {
+				current_code = code_edit->get_text();
+			}
+		}
+	}
+	if (prompt.is_empty() && current_code.strip_edges().is_empty()) {
+		if (bolu_ai_status) {
+			bolu_ai_status->set_text("Enter a script request first");
+		}
+		return;
+	}
+
+	String tmp_file = OS::get_singleton()->get_cache_path().path_join("bolu_script_ai_in.gd");
+	{
+		Ref<FileAccess> fa = FileAccess::open(tmp_file, FileAccess::WRITE);
+		if (fa.is_valid()) {
+			fa->store_string(current_code);
+		}
+	}
+
+	if (bolu_ai_status) {
+		bolu_ai_status->set_text("Running Free AI...");
+	}
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("assist");
+	args.push_back("--mode");
+	args.push_back(p_mode);
+	args.push_back("--prompt");
+	args.push_back(prompt);
+	args.push_back("--content-file");
+	args.push_back(tmp_file);
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (exit_code == 0 && parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String text = String(d.get("text", "")).strip_edges();
+			if (p_mode == "code_summarize") {
+				print_line(String::utf8("\n=== Bólú Free AI Script Summary ===\n") + text + "\n===================================\n");
+				if (bolu_ai_status) {
+					bolu_ai_status->set_text("Summary printed to Output (FREE)");
+				}
+			} else if (code_edit && !text.is_empty()) {
+				code_edit->set_text(text);
+				if (bolu_ai_status) {
+					bolu_ai_status->set_text("Script updated (FREE)");
+				}
+			} else if (!text.is_empty()) {
+				print_line(String::utf8("\n=== Bólú Free AI Generated Script ===\n") + text + "\n=====================================\n");
+				if (bolu_ai_status) {
+					bolu_ai_status->set_text(String::utf8("Open a script file — code printed to Output"));
+				}
+			}
+			return;
+		}
+	}
+	if (bolu_ai_status) {
+		bolu_ai_status->set_text(String::utf8("AI assist error — check Output"));
+	}
+	print_line("Bolu AI Script Assistant note: " + out.strip_edges().right(350));
+}
+
 ScriptEditor::ScriptEditor(WindowWrapper *p_wrapper) {
 	window_wrapper = p_wrapper;
 
@@ -3826,6 +3922,39 @@ ScriptEditor::ScriptEditor(WindowWrapper *p_wrapper) {
 
 	menu_hb = memnew(HBoxContainer);
 	main_container->add_child(menu_hb);
+
+	// Free Bólú AI Script & Story Assistant Bar (linked to https://bolu.grrn.ng/v1/ai/assist)
+	HBoxContainer *bolu_ai_bar = memnew(HBoxContainer);
+	bolu_ai_bar->add_theme_constant_override("separation", 6 * EDSCALE);
+	main_container->add_child(bolu_ai_bar);
+
+	Label *bolu_ai_lbl = memnew(Label(String::utf8("✦ Bólú AI (Free):")));
+	bolu_ai_lbl->add_theme_color_override("font_color", Color(0.95, 0.78, 0.35));
+	bolu_ai_bar->add_child(bolu_ai_lbl);
+
+	bolu_ai_prompt = memnew(LineEdit);
+	bolu_ai_prompt->set_h_size_flags(SIZE_EXPAND_FILL);
+	bolu_ai_prompt->set_placeholder(String::utf8("Write, edit, or rewrite a game script or story (e.g. '2D player movement' or 'Opening boss dialogue')..."));
+	bolu_ai_bar->add_child(bolu_ai_prompt);
+
+	Button *btn_ai_code_write = memnew(Button(String::utf8("✦ Write Script")));
+	btn_ai_code_write->connect(SceneStringName(pressed), callable_mp(this, &ScriptEditor::_bolu_ai_assist).bind(String("code_write")));
+	bolu_ai_bar->add_child(btn_ai_code_write);
+
+	Button *btn_ai_story_write = memnew(Button(String::utf8("✦ Write Story")));
+	btn_ai_story_write->connect(SceneStringName(pressed), callable_mp(this, &ScriptEditor::_bolu_ai_assist).bind(String("story_write")));
+	bolu_ai_bar->add_child(btn_ai_story_write);
+
+	Button *btn_ai_code_upd = memnew(Button(String::utf8("✦ Edit / Rewrite")));
+	btn_ai_code_upd->connect(SceneStringName(pressed), callable_mp(this, &ScriptEditor::_bolu_ai_assist).bind(String("code_update")));
+	bolu_ai_bar->add_child(btn_ai_code_upd);
+
+	Button *btn_ai_code_sum = memnew(Button(String::utf8("✦ Summarize")));
+	btn_ai_code_sum->connect(SceneStringName(pressed), callable_mp(this, &ScriptEditor::_bolu_ai_assist).bind(String("code_summarize")));
+	bolu_ai_bar->add_child(btn_ai_code_sum);
+
+	bolu_ai_status = memnew(Label("FREE"));
+	bolu_ai_bar->add_child(bolu_ai_status);
 
 	script_split = memnew(HSplitContainer);
 	main_container->add_child(script_split);

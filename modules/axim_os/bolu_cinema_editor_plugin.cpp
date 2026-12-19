@@ -208,7 +208,7 @@ String BoluCinemaEditorPlugin::_resolve_cloud_url() const {
 			return custom;
 		}
 	}
-	return "https://bolu-cinematic-worker.support-team-461.workers.dev";
+	return "https://bolu.grrn.ng";
 }
 
 void BoluCinemaEditorPlugin::_ensure_audio_buses() {
@@ -300,6 +300,29 @@ void BoluCinemaEditorPlugin::_build_story_tab(TabContainer *p_tabs) {
 
 	HBoxContainer *el_bar = memnew(HBoxContainer);
 	left_vb->add_child(_wrap_hscroll(el_bar, 38 * EDSCALE));
+
+	// Free AI Story Assistant Bar (Write / Summarize / Update via https://bolu.grrn.ng/v1/ai/assist)
+	HBoxContainer *story_ai_bar = memnew(HBoxContainer);
+	story_ai_bar->add_theme_constant_override("separation", 6 * EDSCALE);
+	left_vb->add_child(_wrap_hscroll(story_ai_bar, 36 * EDSCALE));
+
+	story_ai_prompt_edit = memnew(LineEdit);
+	story_ai_prompt_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	story_ai_prompt_edit->set_custom_minimum_size(Size2(180 * EDSCALE, 0));
+	story_ai_prompt_edit->set_placeholder("Free AI Story Assistant: e.g. Write a tense Lagos rooftop chase scene...");
+	story_ai_bar->add_child(story_ai_prompt_edit);
+
+	Button *btn_ai_write = memnew(Button(String::utf8("✦ AI Write")));
+	btn_ai_write->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_story_ai_assist).bind(String("story_write")));
+	story_ai_bar->add_child(btn_ai_write);
+
+	Button *btn_ai_sum = memnew(Button(String::utf8("✦ AI Summarize")));
+	btn_ai_sum->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_story_ai_assist).bind(String("story_summarize")));
+	story_ai_bar->add_child(btn_ai_sum);
+
+	Button *btn_ai_upd = memnew(Button(String::utf8("✦ AI Update")));
+	btn_ai_upd->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_story_ai_assist).bind(String("story_update")));
+	story_ai_bar->add_child(btn_ai_upd);
 
 	Button *btn_scene = memnew(Button("+ Scene"));
 	btn_scene->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_insert_script_block).bind("\nINT. LOCATION - DAY\n"));
@@ -2216,18 +2239,21 @@ void BoluCinemaEditorPlugin::_build_ai_studio_tab(TabContainer *p_tabs) {
 	p_tabs->add_child(sc);
 	p_tabs->set_tab_title(p_tabs->get_tab_count() - 1, String::utf8("5. AI Cinematic Studio"));
 
-	// Top Banner: Launch Full Studio + Clear Pricing Summary
+	// Top Banner: Native Desktop Pricing & Wallet Summary (zero external website needed)
 	HBoxContainer *top_bar = memnew(HBoxContainer);
 	top_bar->add_theme_constant_override("separation", 8 * EDSCALE);
-	root->add_child(_wrap_hscroll(top_bar, 38 * EDSCALE));
+	root->add_child(_wrap_hscroll(top_bar, 36 * EDSCALE));
 
-	Button *btn_launch = memnew(Button(String::utf8("✦ Launch Full Bolu AI Cinematic Studio (3D Stage + Sketch + Multi-Scene)")));
-	btn_launch->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_launch_ai_cinematic_studio));
-	top_bar->add_child(btn_launch);
-
-	Label *pricing_lbl = memnew(Label(String::utf8("Voice (Sunny): FREE  •  AI Pictures: FREE  •  AI Video / Game Cutscenes: $25/mo + $0.99/sec")));
+	Label *pricing_lbl = memnew(Label(String::utf8("Bólú Desktop AI  •  Sunny Voice & AI Pictures: FREE  •  Whole-App Pro License: $25/yr  •  AI Video / Game Cutscenes: $0.90/sec ($5 min wallet)")));
 	pricing_lbl->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	top_bar->add_child(pricing_lbl);
+
+	ai_wallet_label = memnew(Label("Wallet: $0.00"));
+	top_bar->add_child(ai_wallet_label);
+
+	Button *btn_w_refresh = memnew(Button("Refresh Wallet"));
+	btn_w_refresh->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_refresh_wallet));
+	top_bar->add_child(btn_w_refresh);
 
 	// Prompt & AI Scene Director
 	HBoxContainer *prompt_hdr = memnew(HBoxContainer);
@@ -2279,13 +2305,17 @@ void BoluCinemaEditorPlugin::_build_ai_studio_tab(TabContainer *p_tabs) {
 
 	params->add_child(memnew(Label("Sunny Voice:")));
 	ai_voice_option = memnew(OptionButton);
-	ai_voice_option->add_item("sunny_narrator", 0);
-	ai_voice_option->add_item("sunny_warm", 1);
-	ai_voice_option->add_item("sunny_hero", 2);
-	ai_voice_option->add_item("sunny_cinematic", 3);
+	ai_voice_option->add_item("Sunny Narrator", 0);
+	ai_voice_option->set_item_metadata(0, "sunny_narrator");
+	ai_voice_option->add_item("Sunny Warm", 1);
+	ai_voice_option->set_item_metadata(1, "sunny_warm");
+	ai_voice_option->add_item("Sunny Hero", 2);
+	ai_voice_option->set_item_metadata(2, "sunny_hero");
+	ai_voice_option->add_item("Sunny Cinematic", 3);
+	ai_voice_option->set_item_metadata(3, "sunny_cinematic");
 	params->add_child(ai_voice_option);
 
-	ai_cost_label = memnew(Label("Est. Video Cost: $4.95 (5s x $0.99/s)"));
+	ai_cost_label = memnew(Label("Est. Video Cost: $4.50 (5s x $0.90/s)"));
 	params->add_child(ai_cost_label);
 
 	// Action Buttons: Free Voice, Free Picture, Paid Video/Game Animation
@@ -2301,34 +2331,190 @@ void BoluCinemaEditorPlugin::_build_ai_studio_tab(TabContainer *p_tabs) {
 	btn_pic->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_generate_picture));
 	actions->add_child(btn_pic);
 
-	Button *btn_vid = memnew(Button(String::utf8("🎬 Generate AI Video / Game Cutscene ($0.99/sec)")));
+	Button *btn_vid = memnew(Button(String::utf8("🎬 Generate AI Video / Game Cutscene ($0.90/sec)")));
 	btn_vid->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_generate_video));
 	actions->add_child(btn_vid);
 
-	// Subscription & License Bar
+	// --- Native Account Registration, Login & Password Reset ---
+	root->add_child(memnew(HSeparator));
+	Label *acct_hdr = memnew(Label(String::utf8("Bólú Account, Whole-App License ($25/yr) & In-App Video Wallet ($5+ min)")));
+	acct_hdr->set_theme_type_variation("HeaderSmall");
+	root->add_child(acct_hdr);
+
+	HBoxContainer *auth_bar = memnew(HBoxContainer);
+	auth_bar->add_theme_constant_override("separation", 6 * EDSCALE);
+	root->add_child(_wrap_hscroll(auth_bar, 38 * EDSCALE));
+
+	auth_bar->add_child(memnew(Label("Email:")));
+	ai_email_edit = memnew(LineEdit);
+	ai_email_edit->set_custom_minimum_size(Size2(180 * EDSCALE, 0));
+	ai_email_edit->set_placeholder("you@domain.com");
+	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/account_email")) {
+		active_account_email = String(EditorSettings::get_singleton()->get_setting("bolu/cinema/account_email")).strip_edges();
+		ai_email_edit->set_text(active_account_email);
+	}
+	auth_bar->add_child(ai_email_edit);
+
+	auth_bar->add_child(memnew(Label("Username:")));
+	ai_username_edit = memnew(LineEdit);
+	ai_username_edit->set_custom_minimum_size(Size2(130 * EDSCALE, 0));
+	ai_username_edit->set_placeholder("CreatorName");
+	auth_bar->add_child(ai_username_edit);
+
+	auth_bar->add_child(memnew(Label("Password:")));
+	ai_password_edit = memnew(LineEdit);
+	ai_password_edit->set_secret(true);
+	ai_password_edit->set_custom_minimum_size(Size2(130 * EDSCALE, 0));
+	ai_password_edit->set_placeholder("min 8 chars");
+	auth_bar->add_child(ai_password_edit);
+
+	Button *btn_reg = memnew(Button("Register"));
+	btn_reg->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_register));
+	auth_bar->add_child(btn_reg);
+
+	Button *btn_login = memnew(Button("Sign In"));
+	btn_login->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_login));
+	auth_bar->add_child(btn_login);
+
+	Button *btn_logout = memnew(Button("Sign Out"));
+	btn_logout->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_logout));
+	auth_bar->add_child(btn_logout);
+
+	// Forgot / Reset Password Bar
+	HBoxContainer *reset_bar = memnew(HBoxContainer);
+	reset_bar->add_theme_constant_override("separation", 6 * EDSCALE);
+	root->add_child(_wrap_hscroll(reset_bar, 36 * EDSCALE));
+
+	Button *btn_forgot = memnew(Button("Forgot Password (Send Code)"));
+	btn_forgot->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_forgot_password));
+	reset_bar->add_child(btn_forgot);
+
+	reset_bar->add_child(memnew(Label("6-Digit Code:")));
+	ai_reset_code_edit = memnew(LineEdit);
+	ai_reset_code_edit->set_custom_minimum_size(Size2(90 * EDSCALE, 0));
+	ai_reset_code_edit->set_placeholder("123456");
+	reset_bar->add_child(ai_reset_code_edit);
+
+	reset_bar->add_child(memnew(Label("New Password:")));
+	ai_new_password_edit = memnew(LineEdit);
+	ai_new_password_edit->set_secret(true);
+	ai_new_password_edit->set_custom_minimum_size(Size2(130 * EDSCALE, 0));
+	ai_new_password_edit->set_placeholder("min 8 chars");
+	reset_bar->add_child(ai_new_password_edit);
+
+	Button *btn_reset = memnew(Button("Reset Password"));
+	btn_reset->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_reset_password));
+	reset_bar->add_child(btn_reset);
+
+	// In-App Wallet Funding ($5+ min via Square) & Whole-App Keygen License Bar
+	HBoxContainer *wallet_bar = memnew(HBoxContainer);
+	wallet_bar->add_theme_constant_override("separation", 8 * EDSCALE);
+	root->add_child(_wrap_hscroll(wallet_bar, 38 * EDSCALE));
+
+	wallet_bar->add_child(memnew(Label("Fund Wallet (USD, min $5):")));
+	ai_wallet_fund_spin = memnew(SpinBox);
+	ai_wallet_fund_spin->set_min(5);
+	ai_wallet_fund_spin->set_max(1000);
+	ai_wallet_fund_spin->set_step(1);
+	ai_wallet_fund_spin->set_value(5);
+	wallet_bar->add_child(ai_wallet_fund_spin);
+
+	Button *btn_fund = memnew(Button("Fund Wallet via Square ($5+)"));
+	btn_fund->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_fund_wallet));
+	wallet_bar->add_child(btn_fund);
+
+	wallet_bar->add_child(memnew(Label("Order ID:")));
+	ai_order_id_edit = memnew(LineEdit);
+	ai_order_id_edit->set_custom_minimum_size(Size2(180 * EDSCALE, 0));
+	ai_order_id_edit->set_placeholder("Auto-filled after Checkout");
+	wallet_bar->add_child(ai_order_id_edit);
+
+	Button *btn_confirm = memnew(Button("Confirm Payment"));
+	btn_confirm->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_confirm_payment));
+	wallet_bar->add_child(btn_confirm);
+
+	// Subscription & Keygen Machine-Bound License Bar
 	HBoxContainer *billing_bar = memnew(HBoxContainer);
 	billing_bar->add_theme_constant_override("separation", 8 * EDSCALE);
 	root->add_child(_wrap_hscroll(billing_bar, 38 * EDSCALE));
 
-	billing_bar->add_child(memnew(Label("Bolu License Key:")));
+	billing_bar->add_child(memnew(Label(String::utf8("Bólú License Key:"))));
 	ai_license_edit = memnew(LineEdit);
 	ai_license_edit->set_custom_minimum_size(Size2(240 * EDSCALE, 0));
-	ai_license_edit->set_placeholder("BOLU-... (optional while in testing)");
+	ai_license_edit->set_placeholder("Paste Keygen license key");
 	if (EditorSettings::get_singleton() && EditorSettings::get_singleton()->has_setting("bolu/cinema/license_key")) {
 		ai_license_edit->set_text(String(EditorSettings::get_singleton()->get_setting("bolu/cinema/license_key")));
 	}
 	billing_bar->add_child(ai_license_edit);
 
-	Button *btn_check = memnew(Button("Check Plan & Balance"));
-	btn_check->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_check_billing));
-	billing_bar->add_child(btn_check);
+	Button *btn_activate = memnew(Button("Activate This PC (Keygen)"));
+	btn_activate->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_activate_license));
+	billing_bar->add_child(btn_activate);
 
-	Button *btn_sub = memnew(Button("Subscribe ($25/mo) / Top Up Credits"));
+	Button *btn_sub = memnew(Button("Subscribe Pro ($25/yr)"));
 	btn_sub->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_open_subscription));
 	billing_bar->add_child(btn_sub);
 
-	ai_billing_status_label = memnew(Label("Free Voice & Pictures ready • Paid Video: $25/mo + $0.99/sec"));
+	Button *btn_check = memnew(Button("Check Status"));
+	btn_check->connect("pressed", callable_mp(this, &BoluCinemaEditorPlugin::_on_ai_check_billing));
+	billing_bar->add_child(btn_check);
+
+	ai_billing_status_label = memnew(Label("Free Sunny Voice & AI Pictures ready • Fund wallet ($5+ min) for $0.90/sec AI Video"));
 	root->add_child(ai_billing_status_label);
+}
+
+void BoluCinemaEditorPlugin::_on_story_ai_assist(const String &p_mode) {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty()) {
+		_log("[color=#ff6b6b]bolu_engine_bridge.py not found in tools/bolu_cinematic.[/color]");
+		return;
+	}
+	String prompt = story_ai_prompt_edit ? story_ai_prompt_edit->get_text().strip_edges() : String();
+	String current = script_edit ? script_edit->get_text() : String();
+	if (p_mode == "story_write" && prompt.is_empty() && current.strip_edges().is_empty()) {
+		_log("[color=#ff6b6b]Enter a story idea in the AI Story Assistant box first.[/color]");
+		return;
+	}
+	String tmp_file = _ensure_cinema_subdir("tmp").path_join("story_assist_in.txt");
+	{
+		Ref<FileAccess> fa = FileAccess::open(tmp_file, FileAccess::WRITE);
+		if (fa.is_valid()) {
+			fa->store_string(current);
+		}
+	}
+
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("assist");
+	args.push_back("--mode");
+	args.push_back(p_mode);
+	args.push_back("--prompt");
+	args.push_back(prompt);
+	args.push_back("--content-file");
+	args.push_back(tmp_file);
+
+	_log(String::utf8("[color=#bd8b50]✦ Running Free Bólú AI Story Assistant (") + p_mode + ")...[/color]");
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (exit_code == 0 && parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String text = String(d.get("text", "")).strip_edges();
+			if (p_mode == "story_summarize") {
+				_log(String::utf8("[color=#6ee7b7]✔ AI Story Summary (FREE):[/color]\n") + text);
+			} else if (script_edit && !text.is_empty()) {
+				script_edit->set_text(text);
+				_parse_script_to_shots();
+				_log(String::utf8("[color=#6ee7b7]✔ Screenplay updated by Free Bólú AI & Storyboard parsed.[/color]"));
+			}
+			return;
+		}
+	}
+	_log("[color=#ff6b6b]AI Story Assistant note:[/color] " + out.strip_edges().right(350));
 }
 
 void BoluCinemaEditorPlugin::_on_ai_duration_changed(double p_val) {
@@ -2336,35 +2522,15 @@ void BoluCinemaEditorPlugin::_on_ai_duration_changed(double p_val) {
 		return;
 	}
 	int secs = MAX(1, MIN(15, (int)Math::round(p_val)));
-	double cost = secs * 0.99;
-	ai_cost_label->set_text(vformat("Est. Video Cost: $%.2f (%ds x $0.99/s)", cost, secs));
+	double cost = secs * 0.90;
+	ai_cost_label->set_text(vformat("Est. Video Cost: $%.2f (%ds x $0.90/s)", cost, secs));
 }
 
 void BoluCinemaEditorPlugin::_on_launch_ai_cinematic_studio() {
-	String studio_dir = _resolve_cinematic_studio_dir();
-	if (studio_dir.is_empty()) {
-		_log("[color=#ff6b6b]Bolu AI Cinematic Studio not found.[/color] Expected tools/bolu_cinematic/bolu_engine_bridge.py");
-		return;
+	if (studio_tabs) {
+		studio_tabs->set_current_tab(studio_tabs->get_tab_count() - 1);
 	}
-	List<String> args;
-	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
-	args.push_back("--cloud-url");
-	args.push_back(_resolve_cloud_url());
-	args.push_back("launch-studio");
-
-	String out;
-	int exit_code = 0;
-	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
-	Variant parsed = JSON::parse_string(out.strip_edges());
-	String url = "http://127.0.0.1:7865";
-	if (parsed.get_type() == Variant::DICTIONARY) {
-		Dictionary d = parsed;
-		if (d.has("url")) {
-			url = String(d["url"]);
-		}
-	}
-	_log(String::utf8("[color=#6ee7b7]✦ Opening Bolu AI Cinematic Studio:[/color] ") + url);
-	OS::get_singleton()->shell_open(url);
+	_log(String::utf8("[color=#6ee7b7]✦ Opened native Bólú AI Cinematic Studio inside desktop editor.[/color]"));
 }
 
 void BoluCinemaEditorPlugin::_on_ai_expand_prompt() {
@@ -2425,7 +2591,13 @@ void BoluCinemaEditorPlugin::_on_ai_generate_voice() {
 	}
 	String vo_dir = _ensure_cinema_subdir("vo");
 	String out_path = vo_dir.path_join("sunny_vo_" + itos(OS::get_singleton()->get_unix_time()) + ".wav");
-	String voice = ai_voice_option ? ai_voice_option->get_item_text(ai_voice_option->get_selected()) : "sunny_narrator";
+	String voice = "sunny_narrator";
+	if (ai_voice_option && ai_voice_option->get_selected() >= 0) {
+		Variant vmeta = ai_voice_option->get_selected_metadata();
+		if (vmeta.get_type() == Variant::STRING && !String(vmeta).is_empty()) {
+			voice = String(vmeta);
+		}
+	}
 	String license_key = ai_license_edit ? ai_license_edit->get_text().strip_edges() : String();
 
 	List<String> args;
@@ -2537,6 +2709,7 @@ void BoluCinemaEditorPlugin::_on_ai_generate_video() {
 	String renders_dir = _ensure_cinema_subdir("renders");
 	String out_path = renders_dir.path_join("bolu_cutscene_" + itos(OS::get_singleton()->get_unix_time()) + ".mp4");
 
+	String acct = active_account_email.is_empty() && ai_email_edit ? ai_email_edit->get_text().strip_edges() : active_account_email;
 	List<String> args;
 	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
 	args.push_back("--cloud-url");
@@ -2544,6 +2717,10 @@ void BoluCinemaEditorPlugin::_on_ai_generate_video() {
 	if (!license_key.is_empty()) {
 		args.push_back("--license-key");
 		args.push_back(license_key);
+	}
+	if (!acct.is_empty()) {
+		args.push_back("--account");
+		args.push_back(acct);
 	}
 	args.push_back("video");
 	args.push_back("--prompt");
@@ -2557,7 +2734,7 @@ void BoluCinemaEditorPlugin::_on_ai_generate_video() {
 	args.push_back("--out");
 	args.push_back(out_path);
 
-	_log(vformat("[color=#bd8b50]Generating AI Game Cutscene (%ds, %s, est. $%.2f)...[/color]", duration, res, duration * 0.99));
+	_log(vformat("[color=#bd8b50]Generating AI Game Cutscene (%ds, %s, est. $%.2f)...[/color]", duration, res, duration * 0.90));
 	String out;
 	int exit_code = 0;
 	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
@@ -2578,7 +2755,360 @@ void BoluCinemaEditorPlugin::_on_ai_generate_video() {
 		}
 		return;
 	}
+	Variant parsed_err = JSON::parse_string(out.strip_edges());
+	if (parsed_err.get_type() == Variant::DICTIONARY) {
+		Dictionary ed = parsed_err;
+		String emsg = String(ed.get("error", ""));
+		if (!emsg.is_empty()) {
+			if (ai_billing_status_label) {
+				ai_billing_status_label->set_text(emsg);
+			}
+			_log("[color=#ff6b6b]" + emsg + "[/color]");
+			return;
+		}
+	}
 	_log("[color=#ff6b6b]AI Video generation note:[/color] " + out.strip_edges().right(420));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_register() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty() || !ai_email_edit || !ai_username_edit || !ai_password_edit) {
+		return;
+	}
+	String email = ai_email_edit->get_text().strip_edges();
+	String uname = ai_username_edit->get_text().strip_edges();
+	String pw = ai_password_edit->get_text();
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("register");
+	args.push_back("--email");
+	args.push_back(email);
+	args.push_back("--name");
+	args.push_back(uname);
+	args.push_back("--password");
+	args.push_back(pw);
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			active_account_email = email.to_lower();
+			active_wallet_usd = 0.0;
+			if (EditorSettings::get_singleton()) {
+				EditorSettings::get_singleton()->set_setting("bolu/cinema/account_email", active_account_email);
+			}
+			if (ai_wallet_label) {
+				ai_wallet_label->set_text("Wallet: $0.00");
+			}
+			if (ai_billing_status_label) {
+				ai_billing_status_label->set_text(String::utf8("Registered ") + active_account_email + String::utf8(" · Fund wallet ($5+ min) for paid AI Video."));
+			}
+			_log("[color=#6ee7b7]Account registered:[/color] " + active_account_email);
+			return;
+		}
+		String err = String(d.get("error", "Registration failed"));
+		if (ai_billing_status_label) {
+			ai_billing_status_label->set_text(err);
+		}
+		_log("[color=#ff6b6b]" + err + "[/color]");
+		return;
+	}
+	_log("[color=#ff6b6b]Registration error:[/color] " + out.strip_edges().right(300));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_login() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty() || !ai_email_edit || !ai_password_edit) {
+		return;
+	}
+	String email = ai_email_edit->get_text().strip_edges();
+	String pw = ai_password_edit->get_text();
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("login");
+	args.push_back("--email");
+	args.push_back(email);
+	args.push_back("--password");
+	args.push_back(pw);
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			Dictionary u = d.get("user", Dictionary());
+			active_account_email = String(u.get("email", email)).to_lower();
+			active_wallet_usd = double(u.get("wallet_balance_usd", 0.0));
+			String lic = String(u.get("license_key", ""));
+			if (EditorSettings::get_singleton()) {
+				EditorSettings::get_singleton()->set_setting("bolu/cinema/account_email", active_account_email);
+				if (!lic.is_empty()) {
+					EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", lic);
+				}
+			}
+			if (ai_license_edit && !lic.is_empty()) {
+				ai_license_edit->set_text(lic);
+			}
+			if (ai_wallet_label) {
+				ai_wallet_label->set_text(vformat("Wallet: $%.2f", active_wallet_usd));
+			}
+			if (ai_billing_status_label) {
+				ai_billing_status_label->set_text(vformat(String::utf8("Signed in as %s · Wallet: $%.2f"), active_account_email, active_wallet_usd));
+			}
+			_log(vformat("[color=#6ee7b7]Signed in as %s (Wallet: $%.2f)[/color]", active_account_email, active_wallet_usd));
+			return;
+		}
+		String err = String(d.get("error", "Sign-in failed"));
+		if (ai_billing_status_label) {
+			ai_billing_status_label->set_text(err);
+		}
+		_log("[color=#ff6b6b]" + err + "[/color]");
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_ai_logout() {
+	active_account_email = String();
+	active_wallet_usd = 0.0;
+	if (EditorSettings::get_singleton()) {
+		EditorSettings::get_singleton()->set_setting("bolu/cinema/account_email", "");
+	}
+	if (ai_wallet_label) {
+		ai_wallet_label->set_text("Wallet: $0.00");
+	}
+	if (ai_billing_status_label) {
+		ai_billing_status_label->set_text("Signed out.");
+	}
+	_log(String::utf8("Signed out of Bólú Account."));
+}
+
+void BoluCinemaEditorPlugin::_on_ai_forgot_password() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty() || !ai_email_edit) {
+		return;
+	}
+	String email = ai_email_edit->get_text().strip_edges();
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("forgot-password");
+	args.push_back("--email");
+	args.push_back(email);
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String code = String(d.get("reset_code", ""));
+			if (!code.is_empty() && ai_reset_code_edit) {
+				ai_reset_code_edit->set_text(code);
+			}
+			String msg = String(d.get("message", "Reset code sent."));
+			if (ai_billing_status_label) {
+				ai_billing_status_label->set_text(msg);
+			}
+			_log("[color=#6ee7b7]" + msg + "[/color]");
+			return;
+		}
+		_log("[color=#ff6b6b]" + String(d.get("error", "Reset request failed")) + "[/color]");
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_ai_reset_password() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	if (studio_dir.is_empty() || !ai_email_edit || !ai_reset_code_edit || !ai_new_password_edit) {
+		return;
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("reset-password");
+	args.push_back("--email");
+	args.push_back(ai_email_edit->get_text().strip_edges());
+	args.push_back("--code");
+	args.push_back(ai_reset_code_edit->get_text().strip_edges());
+	args.push_back("--new-password");
+	args.push_back(ai_new_password_edit->get_text());
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String msg = String(d.get("message", "Password updated."));
+			if (ai_billing_status_label) {
+				ai_billing_status_label->set_text(msg);
+			}
+			_log("[color=#6ee7b7]" + msg + "[/color]");
+			return;
+		}
+		_log("[color=#ff6b6b]" + String(d.get("error", "Password reset failed")) + "[/color]");
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_ai_refresh_wallet() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	String acct = active_account_email.is_empty() && ai_email_edit ? ai_email_edit->get_text().strip_edges() : active_account_email;
+	if (studio_dir.is_empty() || acct.is_empty()) {
+		return;
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("--account");
+	args.push_back(acct);
+	args.push_back("wallet");
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			active_wallet_usd = double(d.get("balance_usd", 0.0));
+			if (ai_wallet_label) {
+				ai_wallet_label->set_text(vformat("Wallet: $%.2f", active_wallet_usd));
+			}
+			_log(vformat("[color=#6ee7b7]Wallet Balance (%s): $%.2f[/color]", acct, active_wallet_usd));
+		}
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_ai_fund_wallet() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	String acct = active_account_email.is_empty() && ai_email_edit ? ai_email_edit->get_text().strip_edges() : active_account_email;
+	if (studio_dir.is_empty() || acct.is_empty()) {
+		_log("[color=#ff6b6b]Sign in or enter your account email first before funding your wallet.[/color]");
+		return;
+	}
+	double amt = ai_wallet_fund_spin ? ai_wallet_fund_spin->get_value() : 5.0;
+	if (amt < 5.0) {
+		_log("[color=#ff6b6b]Minimum wallet funding amount is $5.00.[/color]");
+		return;
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("--account");
+	args.push_back(acct);
+	args.push_back("checkout");
+	args.push_back("--kind");
+	args.push_back("topup");
+	args.push_back("--amount");
+	args.push_back(String::num(amt, 2));
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String url = String(d.get("checkout_url", ""));
+			String oid = String(d.get("order_id", ""));
+			if (ai_order_id_edit) {
+				ai_order_id_edit->set_text(oid);
+			}
+			_log(vformat("[color=#6ee7b7]Square Checkout ($%.2f) opened. Complete payment then click Confirm Payment.[/color]", amt));
+			OS::get_singleton()->shell_open(url);
+			return;
+		}
+		_log("[color=#ff6b6b]" + String(d.get("error", "Checkout failed")) + "[/color]");
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_ai_confirm_payment() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	String oid = ai_order_id_edit ? ai_order_id_edit->get_text().strip_edges() : String();
+	if (studio_dir.is_empty() || oid.is_empty()) {
+		_log("[color=#ff6b6b]No Square Order ID to confirm yet.[/color]");
+		return;
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("confirm");
+	args.push_back("--order-id");
+	args.push_back(oid);
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String lic = String(d.get("license_key", ""));
+			if (!lic.is_empty() && ai_license_edit) {
+				ai_license_edit->set_text(lic);
+				if (EditorSettings::get_singleton()) {
+					EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", lic);
+				}
+			}
+			_on_ai_refresh_wallet();
+			_log("[color=#6ee7b7]Square payment confirmed & credited to your account![/color]");
+			return;
+		}
+		_log("[color=#ff6b6b]" + String(d.get("message", d.get("error", "Payment not completed yet."))) + "[/color]");
+	}
+}
+
+void BoluCinemaEditorPlugin::_on_ai_activate_license() {
+	String studio_dir = _resolve_cinematic_studio_dir();
+	String lic = ai_license_edit ? ai_license_edit->get_text().strip_edges() : String();
+	if (studio_dir.is_empty() || lic.is_empty()) {
+		_log(String::utf8("[color=#ff6b6b]Paste your Bólú Keygen License Key first.[/color]"));
+		return;
+	}
+	if (EditorSettings::get_singleton()) {
+		EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", lic);
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	args.push_back("--license-key");
+	args.push_back(lic);
+	args.push_back("activate-license");
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			if (ai_billing_status_label) {
+				ai_billing_status_label->set_text(String::utf8("Whole-App Bólú Pro License activated on this PC!"));
+			}
+			_log(String::utf8("[color=#6ee7b7]Bólú Pro License bound to this machine via Keygen.[/color]"));
+			return;
+		}
+		String err = String(d.get("error", "Activation failed"));
+		if (ai_billing_status_label) {
+			ai_billing_status_label->set_text(err);
+		}
+		_log("[color=#ff6b6b]" + err + "[/color]");
+	}
 }
 
 void BoluCinemaEditorPlugin::_on_ai_check_billing() {
@@ -2608,7 +3138,7 @@ void BoluCinemaEditorPlugin::_on_ai_check_billing() {
 		Dictionary d = parsed;
 		String status = String(d.get("subscription_status", "testing_open"));
 		double bal = double(d.get("video_balance_usd", 0.0));
-		String summary = vformat("Plan: %s ($25/mo) • Video Wallet: $%.2f ($0.99/sec) • Voice & Pictures: FREE", status, bal);
+		String summary = vformat(String::utf8("Plan: %s ($25/yr) · Video Wallet: $%.2f ($0.90/sec) · Voice & Pictures: FREE"), status, bal);
 		if (ai_billing_status_label) {
 			ai_billing_status_label->set_text(summary);
 		}
@@ -2619,9 +3149,39 @@ void BoluCinemaEditorPlugin::_on_ai_check_billing() {
 }
 
 void BoluCinemaEditorPlugin::_on_ai_open_subscription() {
-	String url = _resolve_cloud_url() + "/v1/billing/pricing";
-	_log("[color=#bd8b50]Opening Bolu Subscription & Credits Portal:[/color] " + url);
-	OS::get_singleton()->shell_open(url);
+	String studio_dir = _resolve_cinematic_studio_dir();
+	String acct = active_account_email.is_empty() && ai_email_edit ? ai_email_edit->get_text().strip_edges() : active_account_email;
+	if (studio_dir.is_empty()) {
+		return;
+	}
+	List<String> args;
+	args.push_back(studio_dir.path_join("bolu_engine_bridge.py"));
+	args.push_back("--cloud-url");
+	args.push_back(_resolve_cloud_url());
+	if (!acct.is_empty()) {
+		args.push_back("--account");
+		args.push_back(acct);
+	}
+	args.push_back("checkout");
+	args.push_back("--kind");
+	args.push_back("subscription");
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			if (ai_order_id_edit) {
+				ai_order_id_edit->set_text(String(d.get("order_id", "")));
+			}
+			_log(String::utf8("[color=#6ee7b7]Opening Square Checkout for Bólú Pro ($25/year)...[/color]"));
+			OS::get_singleton()->shell_open(String(d.get("checkout_url", "")));
+			return;
+		}
+	}
+	_log("[color=#ff6b6b]Subscription checkout error:[/color] " + out.strip_edges().right(300));
 }
 
 // ============================================================================

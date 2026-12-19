@@ -359,6 +359,10 @@ class Database:
         )
         return self.get_voice(vid)
 
+    def delete_voice(self, voice_id: int) -> bool:
+        count = self._execute("DELETE FROM voice_tracks WHERE id = ?", (voice_id,))
+        return bool(count)
+
     # --- Generation Jobs ---
     def list_jobs(self, project_id: Optional[int] = None) -> list[dict[str, Any]]:
         if project_id is not None:

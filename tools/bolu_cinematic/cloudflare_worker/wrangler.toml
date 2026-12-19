@@ -1,12 +1,17 @@
 name = "bolu-cinematic-worker"
 main = "src/index.js"
 compatibility_date = "2025-12-01"
+workers_dev = true
+
+routes = [
+  { pattern = "bolu.grrn.ng/*", zone_name = "grrn.ng" }
+]
 
 [ai]
 binding = "AI"
 
 [vars]
-# Open for testing; set REQUIRE_LICENSE = "true" when going to production ($25/mo + $0.99/sec video; Voice & Pictures stay FREE).
+# Open for testing; set REQUIRE_LICENSE = "true" when going to production ($25/year + $0.90/sec video; Voice & Pictures stay FREE).
 REQUIRE_LICENSE = "false"
 CF_VIDEO_MODEL = "alibaba/wan-3.0"
 

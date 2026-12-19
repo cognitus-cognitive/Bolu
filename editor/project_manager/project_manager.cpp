@@ -36,6 +36,7 @@
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/json.h"
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
@@ -59,15 +60,24 @@
 #include "main/main.h"
 #include "scene/gui/check_box.h"
 #include "scene/gui/flow_container.h"
+#include "scene/gui/item_list.h"
 #include "scene/gui/line_edit.h"
+#include "scene/gui/link_button.h"
 #include "scene/gui/margin_container.h"
 #include "scene/gui/menu_bar.h"
 #include "scene/gui/option_button.h"
 #include "scene/gui/panel_container.h"
 #include "scene/gui/rich_text_label.h"
 #include "scene/gui/separator.h"
+#include "scene/gui/spin_box.h"
+#include "scene/gui/tab_container.h"
+#include "scene/gui/text_edit.h"
+#include "scene/gui/texture_rect.h"
 #include "scene/main/scene_tree.h"
+#include "scene/main/timer.h"
 #include "scene/main/window.h"
+#include "scene/resources/image_texture.h"
+#include "scene/resources/style_box_flat.h"
 #include "scene/theme/theme_db.h"
 #include "servers/display/display_server.h"
 #include "servers/navigation_3d/navigation_server_3d.h"
@@ -249,6 +259,7 @@ void ProjectManager::_update_theme(bool p_skip_creation) {
 		title_bar_logo->set_button_icon(get_editor_theme_icon("TitleBarLogo"));
 
 		_set_main_view_icon(MAIN_VIEW_PROJECTS, get_editor_theme_icon("ProjectList"));
+		_set_main_view_icon(MAIN_VIEW_CINEMATIC, get_editor_theme_icon("AnimationPlayer"));
 		_set_main_view_icon(MAIN_VIEW_ASSETLIB, get_editor_theme_icon("AssetStore"));
 
 		// Project list.
@@ -280,7 +291,9 @@ void ProjectManager::_update_theme(bool p_skip_creation) {
 			erase_btn->set_button_icon(get_editor_theme_icon("Remove"));
 			erase_missing_btn->set_button_icon(get_editor_theme_icon("Clear"));
 			create_tag_btn->set_button_icon(get_editor_theme_icon("Add"));
-			donate_btn->set_button_icon(get_editor_theme_icon("Heart"));
+			if (donate_btn) {
+				donate_btn->set_button_icon(get_editor_theme_icon("AnimationPlayer"));
+			}
 
 			tag_error->add_theme_color_override(SceneStringName(font_color), get_theme_color("error_color", EditorStringName(Editor)));
 			tag_edit_error->add_theme_color_override(SceneStringName(font_color), get_theme_color("error_color", EditorStringName(Editor)));
@@ -1320,7 +1333,1452 @@ void ProjectManager::_titlebar_resized() {
 }
 
 void ProjectManager::_open_donate_page() {
-	OS::get_singleton()->shell_open("https://github.com/cognitus-cognitive/Bolu");
+	_select_main_view(MAIN_VIEW_CINEMATIC);
+}
+
+// ============================================================================
+// FIRST-LAUNCH 1-YEAR LICENSE GATE & NATIVE BOLU CINEMATIC STUDIO HOMEPAGE
+// ============================================================================
+
+String ProjectManager::_resolve_bolu_bridge() const {
+	const String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
+	Vector<String> candidates;
+	candidates.push_back(exe_dir.path_join("../tools/bolu_cinematic/bolu_engine_bridge.py").simplify_path());
+	candidates.push_back(exe_dir.path_join("../../tools/bolu_cinematic/bolu_engine_bridge.py").simplify_path());
+	candidates.push_back(exe_dir.path_join("../Resources/bolu_cinematic/bolu_engine_bridge.py").simplify_path());
+	for (const String &c : candidates) {
+		if (FileAccess::exists(c)) {
+			return c;
+		}
+	}
+	return String();
+}
+
+String ProjectManager::_ensure_bolu_media_dir(const String &p_sub) const {
+	String base = OS::get_singleton()->get_system_dir(OS::SYSTEM_DIR_DOCUMENTS).path_join("BoluCinematic");
+	String target = p_sub.is_empty() ? base : base.path_join(p_sub);
+	DirAccess::make_dir_recursive_absolute(target);
+	return target;
+}
+
+void ProjectManager::_cine_log(const String &p_msg) {
+	if (!cine_log) {
+		return;
+	}
+	cine_log->append_text(p_msg + "\n");
+	cine_log->scroll_to_line(cine_log->get_line_count() - 1);
+}
+
+bool ProjectManager::_check_saved_license_on_startup() {
+	if (OS::get_singleton()->get_environment("BOLU_DEV_SKIP_GATE") == "1") {
+		bolu_license_verified = true;
+		return true;
+	}
+	if (EditorSettings::get_singleton()) {
+		if (EditorSettings::get_singleton()->has_setting("bolu/cinema/account_email")) {
+			bolu_account_email = String(EditorSettings::get_singleton()->get_setting("bolu/cinema/account_email")).strip_edges();
+		}
+		if (EditorSettings::get_singleton()->has_setting("bolu/cinema/license_key")) {
+			bolu_license_key = String(EditorSettings::get_singleton()->get_setting("bolu/cinema/license_key")).strip_edges();
+		}
+	}
+	if (bolu_license_key.is_empty()) {
+		return false;
+	}
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty()) {
+		return false;
+	}
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("--license-key");
+	args.push_back(bolu_license_key);
+	args.push_back("verify-license");
+
+	String out;
+	int exit_code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &exit_code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (exit_code == 0 && parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false) || d.get("valid", false)) {
+			bolu_license_verified = true;
+			return true;
+		}
+	}
+	return false;
+}
+
+void ProjectManager::_unlock_bolu_home() {
+	bolu_license_verified = true;
+	if (license_gate_panel) {
+		license_gate_panel->hide();
+	}
+	if (main_vbox) {
+		main_vbox->show();
+	}
+	_on_cine_refresh_wallet();
+	_on_cine_refresh_media_list();
+}
+
+void ProjectManager::_show_gate_notice(const String &p_msg, bool p_is_warning) {
+	if (!gate_notice_panel || !gate_status_label) {
+		return;
+	}
+	Ref<StyleBoxFlat> nb;
+	nb.instantiate();
+	if (p_is_warning) {
+		nb->set_bg_color(Color(0.996, 0.953, 0.780)); // Soft light cream-amber (#fef3c7)
+		nb->set_border_color(Color(0.851, 0.467, 0.024)); // Warm amber border (#d97706)
+		gate_status_label->add_theme_color_override("font_color", Color(0.271, 0.102, 0.012)); // Crisp dark text (#451a03)
+	} else {
+		nb->set_bg_color(Color(0.863, 0.988, 0.906)); // Soft light mint (#dcfce7)
+		nb->set_border_color(Color(0.086, 0.639, 0.290)); // Green border (#16a34a)
+		gate_status_label->add_theme_color_override("font_color", Color(0.078, 0.325, 0.176)); // Dark green text (#14532d)
+	}
+	nb->set_border_width_all(1 * EDSCALE);
+	nb->set_border_width(SIDE_LEFT, 4 * EDSCALE);
+	nb->set_corner_radius_all(6 * EDSCALE);
+	nb->set_content_margin(SIDE_LEFT, 12 * EDSCALE);
+	nb->set_content_margin(SIDE_RIGHT, 12 * EDSCALE);
+	nb->set_content_margin(SIDE_TOP, 8 * EDSCALE);
+	nb->set_content_margin(SIDE_BOTTOM, 8 * EDSCALE);
+	gate_notice_panel->add_theme_style_override("panel", nb);
+	gate_status_label->set_text(p_msg);
+	gate_notice_panel->show();
+}
+
+void ProjectManager::_on_bolu_sign_out() {
+	bolu_license_verified = false;
+	bolu_account_email = String();
+	bolu_license_key = String();
+	bolu_wallet_usd = 0.0;
+	if (EditorSettings::get_singleton()) {
+		EditorSettings::get_singleton()->set_setting("bolu/cinema/account_email", String());
+		EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", String());
+		EditorSettings::get_singleton()->save();
+	}
+	if (gate_email_edit) {
+		gate_email_edit->set_text(String());
+	}
+	if (gate_password_edit) {
+		gate_password_edit->set_text(String());
+	}
+	if (gate_license_edit) {
+		gate_license_edit->set_text(String());
+	}
+	_show_gate_notice(String::utf8("Signed out. Complete Step 1 and Step 2 to enter Bólú."), false);
+	if (main_vbox) {
+		main_vbox->hide();
+	}
+	if (license_gate_panel) {
+		license_gate_panel->show();
+	}
+}
+
+void ProjectManager::_on_cine_open_full_stage(const String &p_tab) {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty()) {
+		_cine_log("[color=#ff6b6b]Bolu Studio bridge not found.[/color]");
+		return;
+	}
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("--account");
+	args.push_back(bolu_account_email);
+	args.push_back("--license-key");
+	args.push_back(bolu_license_key);
+	args.push_back("open-studio-app");
+	if (!p_tab.is_empty()) {
+		args.push_back("--tab");
+		args.push_back(p_tab);
+	}
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	_cine_log(String::utf8("[color=#6ee7b7]Opened Full Bólú 3D Pose, 2D Sketch & Clips Studio window.[/color]"));
+}
+
+void ProjectManager::_on_cine_refresh_media_list() {
+	if (!cine_media_list) {
+		return;
+	}
+	cine_media_list->clear();
+	const char *subs[3] = { "videos", "pictures", "voices" };
+	const char *tags[3] = { "[VIDEO] ", "[PICTURE] ", "[VOICE] " };
+	for (int i = 0; i < 3; i++) {
+		String dir_path = _ensure_bolu_media_dir(subs[i]);
+		Ref<DirAccess> da = DirAccess::open(dir_path);
+		if (da.is_null()) {
+			continue;
+		}
+		da->list_dir_begin();
+		String fname = da->get_next();
+		while (!fname.is_empty()) {
+			if (!da->current_is_dir() && !fname.begins_with(".")) {
+				String full = dir_path.path_join(fname);
+				int idx = cine_media_list->add_item(String(tags[i]) + fname);
+				cine_media_list->set_item_metadata(idx, full);
+			}
+			fname = da->get_next();
+		}
+		da->list_dir_end();
+	}
+}
+
+void ProjectManager::_on_cine_open_selected_media() {
+	if (!cine_media_list) {
+		return;
+	}
+	Vector<int> sel = cine_media_list->get_selected_items();
+	if (sel.is_empty()) {
+		return;
+	}
+	String path = cine_media_list->get_item_metadata(sel[0]);
+	if (!path.is_empty() && FileAccess::exists(path)) {
+		OS::get_singleton()->shell_open("file://" + path);
+	}
+}
+
+void ProjectManager::_on_cine_delete_selected_media() {
+	if (!cine_media_list) {
+		return;
+	}
+	Vector<int> sel = cine_media_list->get_selected_items();
+	if (sel.is_empty()) {
+		return;
+	}
+	String path = cine_media_list->get_item_metadata(sel[0]);
+	if (!path.is_empty() && FileAccess::exists(path)) {
+		DirAccess::remove_absolute(path);
+		_cine_log("[color=#f5c759]Deleted:[/color] " + path.get_file());
+		_on_cine_refresh_media_list();
+	}
+}
+
+void ProjectManager::_on_cine_play_last_voice() {
+	if (cine_last_voice_path.is_empty() || !FileAccess::exists(cine_last_voice_path)) {
+		_cine_log("[color=#ff6b6b]Generate a Sunny Voice clip first.[/color]");
+		return;
+	}
+	List<String> args;
+	args.push_back(cine_last_voice_path);
+	OS::get_singleton()->create_process("afplay", args);
+	_cine_log("[color=#6ee7b7]Playing Sunny Voice:[/color] " + cine_last_voice_path.get_file());
+}
+
+void ProjectManager::_build_license_gate_panel() {
+	license_gate_panel = memnew(ScrollContainer);
+	license_gate_panel->set_h_size_flags(SIZE_EXPAND_FILL);
+	license_gate_panel->set_v_size_flags(SIZE_EXPAND_FILL);
+	root_container->add_child(license_gate_panel);
+
+	VBoxContainer *outer = memnew(VBoxContainer);
+	outer->set_h_size_flags(SIZE_EXPAND_FILL);
+	outer->set_v_size_flags(SIZE_EXPAND_FILL);
+	outer->set_alignment(BoxContainer::ALIGNMENT_CENTER);
+	outer->add_theme_constant_override("separation", 12 * EDSCALE);
+	license_gate_panel->add_child(outer);
+
+	// Brand Header: Cognitus Logo + Bólú Logo
+	HBoxContainer *brand_row = memnew(HBoxContainer);
+	brand_row->set_alignment(BoxContainer::ALIGNMENT_CENTER);
+	brand_row->add_theme_constant_override("separation", 18 * EDSCALE);
+	outer->add_child(brand_row);
+
+	String bridge_path = _resolve_bolu_bridge();
+	String assets_dir = OS::get_singleton()->get_environment("BOLU_ASSETS_DIR");
+	if (assets_dir.is_empty() && !bridge_path.is_empty()) {
+		assets_dir = bridge_path.get_base_dir();
+	}
+	String cog_logo_path = assets_dir.is_empty() ? String() : assets_dir.path_join("cognitus_logo.png");
+	if (!cog_logo_path.is_empty() && FileAccess::exists(cog_logo_path)) {
+		Ref<Image> cog_img = Image::load_from_file(cog_logo_path);
+		if (cog_img.is_valid() && !cog_img->is_empty()) {
+			Ref<ImageTexture> cog_tex = ImageTexture::create_from_image(cog_img);
+			TextureRect *cog_rect = memnew(TextureRect);
+			cog_rect->set_texture(cog_tex);
+			cog_rect->set_expand_mode(TextureRect::EXPAND_FIT_WIDTH_PROPORTIONAL);
+			cog_rect->set_stretch_mode(TextureRect::STRETCH_KEEP_ASPECT_CENTERED);
+			cog_rect->set_custom_minimum_size(Size2(150, 42) * EDSCALE);
+			brand_row->add_child(cog_rect);
+		}
+	} else {
+		Label *cog_fallback = memnew(Label("Cognitus"));
+		cog_fallback->add_theme_font_size_override("font_size", 28 * EDSCALE);
+		cog_fallback->add_theme_color_override("font_color", Color(0.95, 0.94, 0.89));
+		brand_row->add_child(cog_fallback);
+	}
+
+	Label *brand_sep = memnew(Label(String::utf8("×")));
+	brand_sep->add_theme_font_size_override("font_size", 22 * EDSCALE);
+	brand_sep->add_theme_color_override("font_color", Color(0.74, 0.55, 0.31));
+	brand_row->add_child(brand_sep);
+
+	String bolu_svg_path = assets_dir.is_empty() ? String() : assets_dir.path_join("bolu_logo.svg");
+	if (!bolu_svg_path.is_empty() && FileAccess::exists(bolu_svg_path)) {
+		String svg_str = FileAccess::get_file_as_string(bolu_svg_path);
+		Ref<Image> bolu_img;
+		bolu_img.instantiate();
+		if (bolu_img->load_svg_from_string(svg_str, 3.0f) == OK && !bolu_img->is_empty()) {
+			Ref<ImageTexture> bolu_tex = ImageTexture::create_from_image(bolu_img);
+			TextureRect *bolu_rect = memnew(TextureRect);
+			bolu_rect->set_texture(bolu_tex);
+			bolu_rect->set_expand_mode(TextureRect::EXPAND_FIT_WIDTH_PROPORTIONAL);
+			bolu_rect->set_stretch_mode(TextureRect::STRETCH_KEEP_ASPECT_CENTERED);
+			bolu_rect->set_custom_minimum_size(Size2(150, 44) * EDSCALE);
+			brand_row->add_child(bolu_rect);
+		}
+	}
+
+	auto style_gate_btn = [](Button *p_btn, const Color &p_base, const Color &p_text) {
+		auto make_sb = [](const Color &p_bg, const Color &p_border, int p_bw) {
+			Ref<StyleBoxFlat> sb;
+			sb.instantiate();
+			sb->set_bg_color(p_bg);
+			sb->set_border_width_all(p_bw);
+			sb->set_border_color(p_border);
+			sb->set_corner_radius_all(6 * EDSCALE);
+			sb->set_content_margin(SIDE_LEFT, 12 * EDSCALE);
+			sb->set_content_margin(SIDE_RIGHT, 12 * EDSCALE);
+			sb->set_content_margin(SIDE_TOP, 7 * EDSCALE);
+			sb->set_content_margin(SIDE_BOTTOM, 7 * EDSCALE);
+			return sb;
+		};
+		p_btn->add_theme_style_override("normal", make_sb(p_base, p_base.lightened(0.18), 1));
+		p_btn->add_theme_style_override("hover", make_sb(p_base.darkened(0.24), p_base.lightened(0.35), 2));
+		p_btn->add_theme_style_override("pressed", make_sb(p_base.darkened(0.45), p_base.lightened(0.20), 2));
+		p_btn->add_theme_style_override("focus", make_sb(p_base.darkened(0.18), p_base.lightened(0.40), 2));
+		p_btn->add_theme_color_override("font_color", p_text);
+		p_btn->add_theme_color_override("font_hover_color", p_text);
+		p_btn->add_theme_color_override("font_pressed_color", p_text);
+		p_btn->add_theme_color_override("font_focus_color", p_text);
+	};
+	const Color COL_SLATE(0.28, 0.34, 0.44);
+	const Color TXT_LIGHT(0.98, 0.98, 0.99);
+
+	Label *powered_lbl = memnew(Label(String::utf8("A Cognitus Lab Product · Bólú Engine v0.0.1")));
+	powered_lbl->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+	powered_lbl->add_theme_font_size_override("font_size", 13 * EDSCALE);
+	powered_lbl->add_theme_color_override("font_color", Color(0.82, 0.65, 0.36));
+	outer->add_child(powered_lbl);
+
+	Label *title = memnew(Label(String::utf8("Account & 1-Year License Activation")));
+	title->set_theme_type_variation("HeaderLarge");
+	title->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+	outer->add_child(title);
+
+	Label *sub = memnew(Label(String::utf8("Complete Step 1 and Step 2 below to unlock Bólú Game Engine & Bólú Cinematic Studio.")));
+	sub->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+	sub->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	outer->add_child(sub);
+
+	// Light Notification Banner (hidden until user needs guidance or confirmation)
+	gate_notice_panel = memnew(PanelContainer);
+	gate_notice_panel->set_h_size_flags(SIZE_EXPAND_FILL);
+	gate_notice_panel->hide();
+	outer->add_child(gate_notice_panel);
+
+	gate_status_label = memnew(Label);
+	gate_status_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	gate_status_label->add_theme_font_size_override("font_size", 14 * EDSCALE);
+	gate_notice_panel->add_child(gate_status_label);
+
+	// Unified Main Frame (Warm Black-Gold Card holding STEP 1 + STEP 2)
+	PanelContainer *main_card = memnew(PanelContainer);
+	Ref<StyleBoxFlat> main_card_style;
+	main_card_style.instantiate();
+	main_card_style->set_bg_color(Color(0.15, 0.135, 0.10, 0.95));
+	main_card_style->set_border_width(SIDE_LEFT, 4 * EDSCALE);
+	main_card_style->set_border_color(Color(0.96, 0.78, 0.35));
+	main_card_style->set_corner_radius_all(6 * EDSCALE);
+	main_card_style->set_content_margin_all(14 * EDSCALE);
+	main_card->add_theme_style_override("panel", main_card_style);
+	outer->add_child(main_card);
+
+	VBoxContainer *card_box = memnew(VBoxContainer);
+	card_box->add_theme_constant_override("separation", 10 * EDSCALE);
+	main_card->add_child(card_box);
+
+	// STEP 1 — Register or Sign In
+	Label *s1 = memnew(Label(String::utf8("STEP 1 — Register or Sign In")));
+	s1->add_theme_font_size_override("font_size", 20 * EDSCALE);
+	s1->add_theme_color_override("font_color", Color(0.96, 0.78, 0.35));
+	card_box->add_child(s1);
+
+	HBoxContainer *auth_row = memnew(HBoxContainer);
+	auth_row->add_theme_constant_override("separation", 8 * EDSCALE);
+	card_box->add_child(auth_row);
+
+	auth_row->add_child(memnew(Label("Email:")));
+	gate_email_edit = memnew(LineEdit);
+	gate_email_edit->set_h_size_flags(SIZE_EXPAND_FILL);
+	gate_email_edit->set_placeholder("you@domain.com");
+	if (!bolu_account_email.is_empty()) {
+		gate_email_edit->set_text(bolu_account_email);
+	}
+	auth_row->add_child(gate_email_edit);
+
+	auth_row->add_child(memnew(Label("Username:")));
+	gate_username_edit = memnew(LineEdit);
+	gate_username_edit->set_custom_minimum_size(Size2(140 * EDSCALE, 0));
+	gate_username_edit->set_placeholder("Unique username");
+	auth_row->add_child(gate_username_edit);
+
+	auth_row->add_child(memnew(Label("Password:")));
+	gate_password_edit = memnew(LineEdit);
+	gate_password_edit->set_secret(true);
+	gate_password_edit->set_custom_minimum_size(Size2(140 * EDSCALE, 0));
+	gate_password_edit->set_placeholder("min 8 chars");
+	auth_row->add_child(gate_password_edit);
+
+	Button *btn_reg = memnew(Button("Register"));
+	style_gate_btn(btn_reg, COL_SLATE, TXT_LIGHT);
+	btn_reg->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_gate_register));
+	auth_row->add_child(btn_reg);
+
+	Button *btn_login = memnew(Button("Sign In"));
+	style_gate_btn(btn_login, COL_SLATE, TXT_LIGHT);
+	btn_login->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_gate_login));
+	auth_row->add_child(btn_login);
+
+	// Required Cognitus Lab Legal Policies Acceptance Row
+	HBoxContainer *legal_row = memnew(HBoxContainer);
+	legal_row->add_theme_constant_override("separation", 8 * EDSCALE);
+	card_box->add_child(legal_row);
+
+	gate_terms_checkbox = memnew(CheckBox);
+	gate_terms_checkbox->set_text("I accept the Cognitus Lab");
+	legal_row->add_child(gate_terms_checkbox);
+
+	auto add_legal_link = [&](const String &p_label, const String &p_uri) {
+		LinkButton *lb = memnew(LinkButton);
+		lb->set_text(p_label);
+		lb->set_uri(p_uri);
+		lb->set_underline_mode(LinkButton::UNDERLINE_MODE_ALWAYS);
+		lb->add_theme_color_override("font_color", Color(0.96, 0.78, 0.35));
+		lb->add_theme_color_override("font_hover_color", Color(1.0, 0.90, 0.55));
+		legal_row->add_child(lb);
+	};
+	add_legal_link("Disclaimer", "https://cognitus.grrn.io/disclaimer");
+	legal_row->add_child(memnew(Label(String::utf8("·"))));
+	add_legal_link("Terms and Conditions", "https://cognitus.grrn.io/terms-and-conditions");
+	legal_row->add_child(memnew(Label(String::utf8("·"))));
+	add_legal_link("Terms of Use", "https://cognitus.grrn.io/terms-of-use");
+	legal_row->add_child(memnew(Label(String::utf8("·"))));
+	add_legal_link("Privacy Policy", "https://cognitus.grrn.io/privacy-policy");
+
+	card_box->add_child(memnew(HSeparator));
+
+	// STEP 2 — 1-Year Bólú License ($25/year) & Machine Activation
+	Label *s2 = memnew(Label(String::utf8("STEP 2 — 1-Year Bólú License ($25/year) & Machine Activation")));
+	s2->add_theme_font_size_override("font_size", 20 * EDSCALE);
+	s2->add_theme_color_override("font_color", Color(0.96, 0.78, 0.35));
+	card_box->add_child(s2);
+
+	HBoxContainer *lic_row = memnew(HBoxContainer);
+	lic_row->add_theme_constant_override("separation", 8 * EDSCALE);
+	card_box->add_child(lic_row);
+
+	Button *btn_pay_yr = memnew(Button("Pay 1-Year License ($25/yr with Square)"));
+	style_gate_btn(btn_pay_yr, COL_SLATE, TXT_LIGHT);
+	btn_pay_yr->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_gate_pay_yearly));
+	lic_row->add_child(btn_pay_yr);
+
+	Label *auto_note = memnew(Label(String::utf8("Opens Square Secure Payment Overlay — once paid, your license activates and opens Bólú automatically.")));
+	auto_note->set_h_size_flags(SIZE_EXPAND_FILL);
+	auto_note->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	lic_row->add_child(auto_note);
+
+	HBoxContainer *key_row = memnew(HBoxContainer);
+	key_row->add_theme_constant_override("separation", 8 * EDSCALE);
+	card_box->add_child(key_row);
+
+	key_row->add_child(memnew(Label("Existing License Key:")));
+	gate_license_edit = memnew(LineEdit);
+	gate_license_edit->set_h_size_flags(SIZE_EXPAND_FILL);
+	gate_license_edit->set_placeholder(String::utf8("Paste your existing Bólú License Key..."));
+	if (!bolu_license_key.is_empty()) {
+		gate_license_edit->set_text(bolu_license_key);
+	}
+	key_row->add_child(gate_license_edit);
+
+	Button *btn_act = memnew(Button(String::utf8("Activate This PC & Enter Bólú")));
+	style_gate_btn(btn_act, COL_SLATE, TXT_LIGHT);
+	btn_act->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_gate_activate_license));
+	key_row->add_child(btn_act);
+
+	outer->add_child(memnew(HSeparator));
+
+	// Password Reset (moved cleanly below the main frame)
+	Label *rp_hdr = memnew(Label("Forgot / Reset Password"));
+	rp_hdr->set_theme_type_variation("HeaderSmall");
+	outer->add_child(rp_hdr);
+
+	HBoxContainer *reset_row = memnew(HBoxContainer);
+	reset_row->add_theme_constant_override("separation", 8 * EDSCALE);
+	outer->add_child(reset_row);
+
+	reset_row->add_child(memnew(Label("Recovery Phrase:")));
+	gate_recovery_edit = memnew(LineEdit);
+	gate_recovery_edit->set_h_size_flags(SIZE_EXPAND_FILL);
+	gate_recovery_edit->set_placeholder("Recovery phrase (saved on Register) or existing License Key");
+	reset_row->add_child(gate_recovery_edit);
+
+	gate_new_pw_edit = memnew(LineEdit);
+	gate_new_pw_edit->set_secret(true);
+	gate_new_pw_edit->set_custom_minimum_size(Size2(160 * EDSCALE, 0));
+	gate_new_pw_edit->set_placeholder("New password (8+ chars)");
+	reset_row->add_child(gate_new_pw_edit);
+
+	Button *btn_rp = memnew(Button("Reset Password"));
+	style_gate_btn(btn_rp, COL_SLATE, TXT_LIGHT);
+	btn_rp->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_gate_reset_pw));
+	reset_row->add_child(btn_rp);
+
+	// In-App Square Payment Overlay Status Dialog + Auto-Polling Timer
+	square_overlay_dialog = memnew(AcceptDialog);
+	square_overlay_dialog->set_title("Square Secure Checkout");
+	square_overlay_dialog->set_ok_button_text("Cancel / Close");
+	square_overlay_dialog->connect("confirmed", callable_mp(this, &ProjectManager::_on_square_overlay_closed));
+	square_overlay_dialog->connect("canceled", callable_mp(this, &ProjectManager::_on_square_overlay_closed));
+	add_child(square_overlay_dialog);
+
+	square_poll_timer = memnew(Timer);
+	square_poll_timer->set_wait_time(2.0);
+	square_poll_timer->set_one_shot(false);
+	square_poll_timer->connect("timeout", callable_mp(this, &ProjectManager::_on_square_poll_tick));
+	add_child(square_poll_timer);
+}
+
+void ProjectManager::_build_bolu_cinematic_home() {
+	bolu_cinematic_view = memnew(ScrollContainer);
+	bolu_cinematic_view->set_name("BoluCinematicStudioTab");
+	bolu_cinematic_view->set_h_size_flags(SIZE_EXPAND_FILL);
+	bolu_cinematic_view->set_v_size_flags(SIZE_EXPAND_FILL);
+
+	VBoxContainer *vb = memnew(VBoxContainer);
+	vb->set_h_size_flags(SIZE_EXPAND_FILL);
+	vb->set_v_size_flags(SIZE_EXPAND_FILL);
+	vb->add_theme_constant_override("separation", 10 * EDSCALE);
+	bolu_cinematic_view->add_child(vb);
+
+	// Header & Live Shared Wallet + Full 3D/2D Studio Window
+	HBoxContainer *hdr = memnew(HBoxContainer);
+	hdr->add_theme_constant_override("separation", 10 * EDSCALE);
+	vb->add_child(hdr);
+
+	Label *brand = memnew(Label(String::utf8("BÓLÚ CINEMATIC STUDIO — 3D Pose · 2D Sketch · AI Pictures · Voice · Live Video · Clips")));
+	brand->set_theme_type_variation("HeaderMedium");
+	brand->set_h_size_flags(SIZE_EXPAND_FILL);
+	hdr->add_child(brand);
+
+	Button *btn_full_studio = memnew(Button(String::utf8("Open Full 3D Pose & 2D Sketch Studio")));
+	btn_full_studio->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_open_full_stage).bind(String("stage3d")));
+	hdr->add_child(btn_full_studio);
+
+	cine_wallet_label = memnew(Label("Wallet: $0.00"));
+	hdr->add_child(cine_wallet_label);
+
+	Button *btn_ref = memnew(Button("Refresh Wallet"));
+	btn_ref->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_refresh_wallet));
+	hdr->add_child(btn_ref);
+
+	// 5-Tab Unified Native Studio Container (All features preserved inside Bólú Desktop)
+	TabContainer *studio_tabs = memnew(TabContainer);
+	studio_tabs->set_h_size_flags(SIZE_EXPAND_FILL);
+	studio_tabs->set_v_size_flags(SIZE_EXPAND_FILL);
+	vb->add_child(studio_tabs);
+
+	// --- TAB 1: Story, AI Pictures, Voice & Live AI Video ---
+	VBoxContainer *tab_main = memnew(VBoxContainer);
+	tab_main->set_name("TabStoryVideo");
+	tab_main->add_theme_constant_override("separation", 8 * EDSCALE);
+	studio_tabs->add_child(tab_main);
+	studio_tabs->set_tab_title(studio_tabs->get_tab_count() - 1, "Story & Live Video");
+
+	HBoxContainer *pbar = memnew(HBoxContainer);
+	pbar->add_theme_constant_override("separation", 6 * EDSCALE);
+	tab_main->add_child(pbar);
+
+	Label *pl = memnew(Label("Story / Screenplay / Voice / Picture / Video Prompt:"));
+	pl->set_h_size_flags(SIZE_EXPAND_FILL);
+	pbar->add_child(pl);
+
+	Button *b_sw = memnew(Button(String::utf8("✦ AI Write Story (Free)")));
+	b_sw->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_story_assist).bind(String("story_write")));
+	pbar->add_child(b_sw);
+
+	Button *b_ss = memnew(Button(String::utf8("✦ AI Summarize (Free)")));
+	b_ss->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_story_assist).bind(String("story_summarize")));
+	pbar->add_child(b_ss);
+
+	Button *b_su = memnew(Button(String::utf8("✦ AI Rewrite / Polish (Free)")));
+	b_su->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_story_assist).bind(String("story_update")));
+	pbar->add_child(b_su);
+
+	cine_prompt_edit = memnew(TextEdit);
+	cine_prompt_edit->set_custom_minimum_size(Size2(0, 125 * EDSCALE));
+	cine_prompt_edit->set_h_size_flags(SIZE_EXPAND_FILL);
+	cine_prompt_edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_BOUNDARY);
+	cine_prompt_edit->set_placeholder("Write your story, dialogue, concept art, or game/cinema video prompt here...");
+	tab_main->add_child(cine_prompt_edit);
+
+	// Parameters
+	HBoxContainer *params = memnew(HBoxContainer);
+	params->add_theme_constant_override("separation", 8 * EDSCALE);
+	tab_main->add_child(params);
+
+	params->add_child(memnew(Label("Duration (sec):")));
+	cine_duration_spin = memnew(SpinBox);
+	cine_duration_spin->set_min(1);
+	cine_duration_spin->set_max(15);
+	cine_duration_spin->set_value(5);
+	cine_duration_spin->connect(SceneStringName(value_changed), callable_mp(this, &ProjectManager::_on_cine_duration_changed));
+	params->add_child(cine_duration_spin);
+
+	params->add_child(memnew(Label("Aspect:")));
+	cine_aspect_option = memnew(OptionButton);
+	cine_aspect_option->add_item("16:9", 0);
+	cine_aspect_option->add_item("9:16", 1);
+	cine_aspect_option->add_item("1:1", 2);
+	cine_aspect_option->add_item("4:3", 3);
+	params->add_child(cine_aspect_option);
+
+	params->add_child(memnew(Label("Resolution:")));
+	cine_res_option = memnew(OptionButton);
+	cine_res_option->add_item("720P", 0);
+	cine_res_option->add_item("480P", 1);
+	cine_res_option->add_item("1080P", 2);
+	params->add_child(cine_res_option);
+
+	params->add_child(memnew(Label("Sunny Voice:")));
+	cine_voice_option = memnew(OptionButton);
+	cine_voice_option->add_item("Sunny Narrator", 0);
+	cine_voice_option->set_item_metadata(0, "sunny_narrator");
+	cine_voice_option->add_item("Sunny Warm", 1);
+	cine_voice_option->set_item_metadata(1, "sunny_warm");
+	cine_voice_option->add_item("Sunny Hero", 2);
+	cine_voice_option->set_item_metadata(2, "sunny_hero");
+	cine_voice_option->add_item("Sunny Cinematic", 3);
+	cine_voice_option->set_item_metadata(3, "sunny_cinematic");
+	params->add_child(cine_voice_option);
+
+	cine_cost_label = memnew(Label("Est. Video Cost: $4.50 (5s x $0.90/s)"));
+	params->add_child(cine_cost_label);
+
+	// Generate Buttons
+	HBoxContainer *acts = memnew(HBoxContainer);
+	acts->add_theme_constant_override("separation", 10 * EDSCALE);
+	tab_main->add_child(acts);
+
+	Button *b_v = memnew(Button(String::utf8("Generate Sunny Voice (FREE)")));
+	b_v->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_gen_voice));
+	acts->add_child(b_v);
+
+	Button *b_play_v = memnew(Button("Play Last Voice"));
+	b_play_v->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_play_last_voice));
+	acts->add_child(b_play_v);
+
+	Button *b_p = memnew(Button(String::utf8("Generate AI Picture (FREE)")));
+	b_p->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_gen_picture));
+	acts->add_child(b_p);
+
+	Button *b_vid = memnew(Button(String::utf8("Generate Live AI Video ($0.90/sec)")));
+	b_vid->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_gen_video));
+	acts->add_child(b_vid);
+
+	// Shared In-App Wallet Top-Up Bar
+	HBoxContainer *wbar = memnew(HBoxContainer);
+	wbar->add_theme_constant_override("separation", 8 * EDSCALE);
+	tab_main->add_child(wbar);
+
+	wbar->add_child(memnew(Label("Load Wallet (USD, min $5):")));
+	cine_wallet_spin = memnew(SpinBox);
+	cine_wallet_spin->set_min(5);
+	cine_wallet_spin->set_max(1000);
+	cine_wallet_spin->set_value(5);
+	wbar->add_child(cine_wallet_spin);
+
+	Button *b_wf = memnew(Button("Fund Wallet with Square ($5+)"));
+	b_wf->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_gate_fund_wallet).bind(false));
+	wbar->add_child(b_wf);
+
+	Label *wauto = memnew(Label(String::utf8("Wallet updates automatically as soon as Square confirms payment.")));
+	wbar->add_child(wauto);
+
+	cine_log = memnew(RichTextLabel);
+	cine_log->set_use_bbcode(true);
+	cine_log->set_scroll_follow(true);
+	cine_log->set_selection_enabled(true);
+	cine_log->set_v_size_flags(SIZE_EXPAND_FILL);
+	cine_log->set_custom_minimum_size(Size2(0, 120 * EDSCALE));
+	cine_log->append_text(String::utf8("[color=#bd8b50]Bólú Cinematic Studio ready.[/color] Outputs save to Documents/BoluCinematic/. Sunny Voice, AI Pictures & AI Story Writer are FREE; Live AI Video deducts $0.90/sec from your shared wallet.\n"));
+	tab_main->add_child(cine_log);
+
+	// --- TAB 2: 3D Pose & Animation Stage ---
+	VBoxContainer *tab_3d = memnew(VBoxContainer);
+	tab_3d->set_name("Tab3DStage");
+	tab_3d->add_theme_constant_override("separation", 10 * EDSCALE);
+	studio_tabs->add_child(tab_3d);
+	studio_tabs->set_tab_title(studio_tabs->get_tab_count() - 1, "3D Pose & Animation");
+
+	Label *l3d = memnew(Label(String::utf8("Interactive 3D Pose & Keyframe Animation Stage (Humans, Crowds, Animals, Vehicles, Sci-Fi, Auto-KF, Joint Inspector & Local SQLite Save/Load)")));
+	l3d->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	tab_3d->add_child(l3d);
+
+	Button *btn_launch_3d = memnew(Button(String::utf8("Launch Interactive 3D Pose & Animation Stage Window")));
+	btn_launch_3d->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_open_full_stage).bind(String("stage3d")));
+	tab_3d->add_child(btn_launch_3d);
+
+	// --- TAB 3: 2D Sketch Board ---
+	VBoxContainer *tab_2d = memnew(VBoxContainer);
+	tab_2d->set_name("Tab2DSketch");
+	tab_2d->add_theme_constant_override("separation", 10 * EDSCALE);
+	studio_tabs->add_child(tab_2d);
+	studio_tabs->set_tab_title(studio_tabs->get_tab_count() - 1, "2D Sketch");
+
+	Label *l2d = memnew(Label(String::utf8("Interactive 2D Storyboard Sketch Canvas — Draw scenes, characters, and camera layouts and send directly to AI Pictures or Live Video.")));
+	l2d->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+	tab_2d->add_child(l2d);
+
+	Button *btn_launch_2d = memnew(Button(String::utf8("Launch Interactive 2D Sketch Canvas Window")));
+	btn_launch_2d->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_open_full_stage).bind(String("sketch")));
+	tab_2d->add_child(btn_launch_2d);
+
+	// --- TAB 4: AI Pictures (FREE) Live Preview ---
+	VBoxContainer *tab_pic = memnew(VBoxContainer);
+	tab_pic->set_name("TabAIPictures");
+	tab_pic->add_theme_constant_override("separation", 8 * EDSCALE);
+	studio_tabs->add_child(tab_pic);
+	studio_tabs->set_tab_title(studio_tabs->get_tab_count() - 1, "AI Pictures (FREE)");
+
+	HBoxContainer *pic_bar = memnew(HBoxContainer);
+	tab_pic->add_child(pic_bar);
+	Button *btn_pic_gen2 = memnew(Button(String::utf8("Generate AI Picture from Prompt (FREE)")));
+	btn_pic_gen2->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_gen_picture));
+	pic_bar->add_child(btn_pic_gen2);
+	Button *btn_pic_full = memnew(Button("Open Full Picture Gallery Window"));
+	btn_pic_full->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_open_full_stage).bind(String("pictures")));
+	pic_bar->add_child(btn_pic_full);
+
+	cine_pic_preview = memnew(TextureRect);
+	cine_pic_preview->set_h_size_flags(SIZE_EXPAND_FILL);
+	cine_pic_preview->set_v_size_flags(SIZE_EXPAND_FILL);
+	cine_pic_preview->set_expand_mode(TextureRect::EXPAND_IGNORE_SIZE);
+	cine_pic_preview->set_stretch_mode(TextureRect::STRETCH_KEEP_ASPECT_CENTERED);
+	cine_pic_preview->set_custom_minimum_size(Size2(0, 260 * EDSCALE));
+	tab_pic->add_child(cine_pic_preview);
+
+	// --- TAB 5: Clips, Pictures & Voices Library (with Delete) ---
+	VBoxContainer *tab_lib = memnew(VBoxContainer);
+	tab_lib->set_name("TabClipsLibrary");
+	tab_lib->add_theme_constant_override("separation", 8 * EDSCALE);
+	studio_tabs->add_child(tab_lib);
+	studio_tabs->set_tab_title(studio_tabs->get_tab_count() - 1, "Clips & Media Library");
+
+	HBoxContainer *lib_bar = memnew(HBoxContainer);
+	lib_bar->add_theme_constant_override("separation", 8 * EDSCALE);
+	tab_lib->add_child(lib_bar);
+
+	Button *btn_lib_ref = memnew(Button("Refresh Library"));
+	btn_lib_ref->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_refresh_media_list));
+	lib_bar->add_child(btn_lib_ref);
+
+	Button *btn_lib_open = memnew(Button("Open / Play Selected"));
+	btn_lib_open->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_open_selected_media));
+	lib_bar->add_child(btn_lib_open);
+
+	Button *btn_lib_del = memnew(Button("Delete Selected"));
+	btn_lib_del->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_cine_delete_selected_media));
+	lib_bar->add_child(btn_lib_del);
+
+	cine_media_list = memnew(ItemList);
+	cine_media_list->set_h_size_flags(SIZE_EXPAND_FILL);
+	cine_media_list->set_v_size_flags(SIZE_EXPAND_FILL);
+	cine_media_list->set_custom_minimum_size(Size2(0, 240 * EDSCALE));
+	tab_lib->add_child(cine_media_list);
+
+	_add_main_view(MAIN_VIEW_CINEMATIC, String::utf8("Bolu Cinematic Studio"), Ref<Texture2D>(), bolu_cinematic_view);
+}
+
+void ProjectManager::_on_gate_register() {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty() || !gate_email_edit || !gate_username_edit || !gate_password_edit) {
+		return;
+	}
+	String email = gate_email_edit->get_text().strip_edges();
+	String uname = gate_username_edit->get_text().strip_edges();
+	String pw = gate_password_edit->get_text();
+	Vector<String> missing;
+	Control *first_focus = nullptr;
+	if (email.is_empty() || !email.contains("@") || !email.contains(".")) {
+		missing.push_back("valid Email");
+		if (!first_focus) {
+			first_focus = gate_email_edit;
+		}
+	}
+	if (uname.length() < 2) {
+		missing.push_back("Username (min 2 chars)");
+		if (!first_focus) {
+			first_focus = gate_username_edit;
+		}
+	}
+	if (pw.length() < 8) {
+		missing.push_back("Password (min 8 chars)");
+		if (!first_focus) {
+			first_focus = gate_password_edit;
+		}
+	}
+	if (!missing.is_empty()) {
+		_show_gate_notice(String::utf8("Please complete Step 1 — missing: ") + String(", ").join(missing) + ".", true);
+		if (first_focus) {
+			first_focus->grab_focus();
+		}
+		return;
+	}
+	if (gate_terms_checkbox && !gate_terms_checkbox->is_pressed()) {
+		_show_gate_notice(String::utf8("Please accept the Cognitus Lab Disclaimer, Terms and Conditions, Terms of Use, and Privacy Policy before registering."), true);
+		gate_terms_checkbox->grab_focus();
+		return;
+	}
+
+	String rec = gate_recovery_edit ? gate_recovery_edit->get_text().strip_edges() : String();
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("register");
+	args.push_back("--email");
+	args.push_back(email);
+	args.push_back("--name");
+	args.push_back(uname);
+	args.push_back("--password");
+	args.push_back(pw);
+	if (!rec.is_empty()) {
+		args.push_back("--recovery-phrase");
+		args.push_back(rec);
+	}
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			bolu_account_email = email.to_lower();
+			if (EditorSettings::get_singleton()) {
+				EditorSettings::get_singleton()->set_setting("bolu/cinema/account_email", bolu_account_email);
+			}
+			_show_gate_notice(String::utf8("Step 1 complete! Registered ") + bolu_account_email + String::utf8(". Remaining: Step 2 — click 'Pay 1-Year License ($25/yr with Square)' or activate an existing key."), false);
+			return;
+		}
+		_show_gate_notice("Step 1 Error: " + String(d.get("error", "Registration failed.")), true);
+	} else {
+		_show_gate_notice(String::utf8("Could not reach Bólú server. Please check your internet connection and try again."), true);
+	}
+}
+
+void ProjectManager::_on_gate_login() {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty() || !gate_email_edit || !gate_password_edit) {
+		return;
+	}
+	String email = gate_email_edit->get_text().strip_edges();
+	String pw = gate_password_edit->get_text();
+	Vector<String> missing;
+	Control *first_focus = nullptr;
+	if (email.is_empty() || !email.contains("@")) {
+		missing.push_back("Email");
+		if (!first_focus) {
+			first_focus = gate_email_edit;
+		}
+	}
+	if (pw.is_empty()) {
+		missing.push_back("Password");
+		if (!first_focus) {
+			first_focus = gate_password_edit;
+		}
+	}
+	if (!missing.is_empty()) {
+		_show_gate_notice(String::utf8("Please fill Step 1 to Sign In — missing: ") + String(", ").join(missing) + ".", true);
+		if (first_focus) {
+			first_focus->grab_focus();
+		}
+		return;
+	}
+
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("login");
+	args.push_back("--email");
+	args.push_back(email);
+	args.push_back("--password");
+	args.push_back(pw);
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			Dictionary u = d.get("user", Dictionary());
+			bolu_account_email = String(u.get("email", email)).to_lower();
+			bolu_wallet_usd = double(u.get("wallet_balance_usd", 0.0));
+			String lic = String(u.get("license_key", ""));
+			if (EditorSettings::get_singleton()) {
+				EditorSettings::get_singleton()->set_setting("bolu/cinema/account_email", bolu_account_email);
+			}
+			if (!lic.is_empty() && gate_license_edit) {
+				gate_license_edit->set_text(lic);
+				bolu_license_key = lic;
+				_on_gate_activate_license();
+				return;
+			}
+			_show_gate_notice(String::utf8("Step 1 complete! Signed in as ") + bolu_account_email + String::utf8(". Remaining: Step 2 — pay for or activate your 1-Year Bólú License ($25/yr)."), false);
+			return;
+		}
+		_show_gate_notice("Sign-In Error: " + String(d.get("error", "Invalid email or password.")), true);
+	} else {
+		_show_gate_notice(String::utf8("Could not reach Bólú server. Please check your internet connection."), true);
+	}
+}
+
+void ProjectManager::_on_gate_reset_pw() {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty() || !gate_email_edit || !gate_username_edit || !gate_recovery_edit || !gate_new_pw_edit) {
+		return;
+	}
+	String email = gate_email_edit->get_text().strip_edges();
+	String uname = gate_username_edit->get_text().strip_edges();
+	String rec = gate_recovery_edit->get_text().strip_edges();
+	String npw = gate_new_pw_edit->get_text();
+	Vector<String> missing;
+	if (email.is_empty() || !email.contains("@")) {
+		missing.push_back("Email (in Step 1)");
+	}
+	if (uname.is_empty()) {
+		missing.push_back("Username (in Step 1)");
+	}
+	if (rec.is_empty()) {
+		missing.push_back("Recovery Phrase or License Key");
+	}
+	if (npw.length() < 8) {
+		missing.push_back("New Password (min 8 chars)");
+	}
+	if (!missing.is_empty()) {
+		_show_gate_notice(String::utf8("Please fill all Reset Password fields — missing: ") + String(", ").join(missing) + ".", true);
+		return;
+	}
+
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("reset-password");
+	args.push_back("--email");
+	args.push_back(email);
+	args.push_back("--username");
+	args.push_back(uname);
+	args.push_back("--recovery-phrase");
+	args.push_back(rec);
+	args.push_back("--new-password");
+	args.push_back(npw);
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		bool ok = d.get("ok", false);
+		_show_gate_notice(ok ? String(d.get("message", "Password updated. You can now Sign In.")) : ("Reset Error: " + String(d.get("error", "Reset failed"))), !ok);
+	}
+}
+
+void ProjectManager::_start_square_payment_overlay(const String &p_order_id, const String &p_pay_url, const String &p_kind, bool p_from_gate) {
+	pending_square_order_id = p_order_id;
+	pending_square_kind = p_kind;
+	pending_square_from_gate = p_from_gate;
+
+	String bridge = _resolve_bolu_bridge();
+	if (!bridge.is_empty()) {
+		List<String> ov_args;
+		ov_args.push_back(bridge);
+		ov_args.push_back("open-square-overlay");
+		ov_args.push_back("--url");
+		ov_args.push_back(p_pay_url);
+		String ov_out;
+		int ov_code = 0;
+		OS::get_singleton()->execute("python3", ov_args, &ov_out, &ov_code, true);
+	} else {
+		OS::get_singleton()->shell_open(p_pay_url);
+	}
+
+	if (square_overlay_dialog) {
+		if (p_kind == "subscription") {
+			square_overlay_dialog->set_text(String::utf8("Square Secure Payment Overlay is open.\n\nComplete your $25.00 1-Year Bólú License payment in the Square window.\nOnce confirmed by Square webhook, your license will register automatically and bring you straight to the Bólú Homepage."));
+		} else {
+			square_overlay_dialog->set_text(String::utf8("Square Secure Payment Overlay is open.\n\nComplete your wallet top-up in the Square window.\nYour shared video wallet balance will update automatically as soon as Square confirms payment."));
+		}
+		square_overlay_dialog->popup_centered(Size2(500, 180) * EDSCALE);
+	}
+	if (square_poll_timer) {
+		square_poll_timer->start();
+	}
+}
+
+void ProjectManager::_on_square_overlay_closed() {
+	if (square_poll_timer) {
+		square_poll_timer->stop();
+	}
+	pending_square_order_id = String();
+}
+
+void ProjectManager::_on_square_poll_tick() {
+	if (pending_square_order_id.is_empty()) {
+		if (square_poll_timer) {
+			square_poll_timer->stop();
+		}
+		return;
+	}
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty()) {
+		return;
+	}
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("order-status");
+	args.push_back("--order-id");
+	args.push_back(pending_square_order_id);
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		return;
+	}
+	Dictionary d = parsed;
+	if (!d.get("paid", false)) {
+		return;
+	}
+
+	// Payment confirmed by Square / Webhook! Stop polling & close overlay.
+	if (square_poll_timer) {
+		square_poll_timer->stop();
+	}
+	if (square_overlay_dialog) {
+		square_overlay_dialog->hide();
+	}
+	pending_square_order_id = String();
+
+	String kind = String(d.get("kind", pending_square_kind));
+	String lic = String(d.get("license_key", ""));
+	bolu_wallet_usd = double(d.get("wallet_balance_usd", bolu_wallet_usd));
+	if (cine_wallet_label) {
+		cine_wallet_label->set_text(vformat("Wallet: $%.2f", bolu_wallet_usd));
+	}
+
+	if (kind == "subscription" && !lic.is_empty()) {
+		bolu_license_key = lic;
+		if (gate_license_edit) {
+			gate_license_edit->set_text(lic);
+		}
+		if (EditorSettings::get_singleton()) {
+			EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", lic);
+		}
+		if (gate_status_label) {
+			gate_status_label->set_text(String::utf8("Payment confirmed! Activating your 1-Year Bólú License on this PC..."));
+		}
+		_on_gate_activate_license();
+		return;
+	}
+
+	_on_cine_refresh_wallet();
+	if (pending_square_from_gate && gate_status_label) {
+		gate_status_label->set_text(vformat("Wallet funded! Current balance: $%.2f.", bolu_wallet_usd));
+	} else {
+		_cine_log(vformat("[color=#6ee7b7]Square payment confirmed! Wallet balance: $%.2f[/color]", bolu_wallet_usd));
+	}
+}
+
+void ProjectManager::_on_gate_pay_yearly() {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty()) {
+		return;
+	}
+	if (bolu_account_email.is_empty()) {
+		String email = gate_email_edit ? gate_email_edit->get_text().strip_edges() : String();
+		String uname = gate_username_edit ? gate_username_edit->get_text().strip_edges() : String();
+		String pw = gate_password_edit ? gate_password_edit->get_text() : String();
+		Vector<String> missing;
+		Control *first_focus = nullptr;
+		if (email.is_empty() || !email.contains("@")) {
+			missing.push_back("Email");
+			if (!first_focus) {
+				first_focus = gate_email_edit;
+			}
+		}
+		if (uname.length() < 2) {
+			missing.push_back("Username");
+			if (!first_focus) {
+				first_focus = gate_username_edit;
+			}
+		}
+		if (pw.length() < 8) {
+			missing.push_back("Password (min 8 chars)");
+			if (!first_focus) {
+				first_focus = gate_password_edit;
+			}
+		}
+		if (!missing.is_empty()) {
+			_show_gate_notice(String::utf8("Please complete Step 1 before Step 2 — missing: ") + String(", ").join(missing) + String::utf8(", then click Register or Sign In."), true);
+		} else {
+			_show_gate_notice(String::utf8("Almost there! Please click Register or Sign In in Step 1 first before paying in Step 2."), true);
+		}
+		if (first_focus) {
+			first_focus->grab_focus();
+		}
+		return;
+	}
+	String acct = bolu_account_email;
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("--account");
+	args.push_back(acct);
+	args.push_back("checkout");
+	args.push_back("--kind");
+	args.push_back("subscription");
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String oid = String(d.get("order_id", ""));
+			String pay_url = String(d.get("pay_url", d.get("checkout_url", "")));
+			_show_gate_notice(String::utf8("Square Payment Overlay opened — complete payment and your 1-Year Bólú License will activate automatically."), false);
+			_start_square_payment_overlay(oid, pay_url, "subscription", true);
+			return;
+		}
+		_show_gate_notice("Checkout error: " + String(d.get("error", "Failed")), true);
+	}
+}
+
+void ProjectManager::_on_gate_fund_wallet(bool p_from_gate) {
+	String bridge = _resolve_bolu_bridge();
+	String acct = bolu_account_email.is_empty() && gate_email_edit ? gate_email_edit->get_text().strip_edges() : bolu_account_email;
+	if (bridge.is_empty() || acct.is_empty()) {
+		String msg = "Register or sign in with your email first.";
+		if (p_from_gate && gate_status_label) {
+			gate_status_label->set_text(msg);
+		} else {
+			_cine_log("[color=#ff6b6b]" + msg + "[/color]");
+		}
+		return;
+	}
+	double amt = p_from_gate ? (gate_wallet_spin ? gate_wallet_spin->get_value() : 5.0) : (cine_wallet_spin ? cine_wallet_spin->get_value() : 5.0);
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("--account");
+	args.push_back(acct);
+	args.push_back("checkout");
+	args.push_back("--kind");
+	args.push_back("topup");
+	args.push_back("--amount");
+	args.push_back(String::num(amt, 2));
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String oid = String(d.get("order_id", ""));
+			String pay_url = String(d.get("pay_url", d.get("checkout_url", "")));
+			if (p_from_gate && gate_status_label) {
+				gate_status_label->set_text(vformat(String::utf8("Square Wallet Overlay ($%.2f) opened — waiting for confirmation..."), amt));
+			} else {
+				_cine_log(vformat(String::utf8("[color=#6ee7b7]Square Wallet Overlay ($%.2f) opened — balance will update automatically after payment.[/color]"), amt));
+			}
+			_start_square_payment_overlay(oid, pay_url, "topup", p_from_gate);
+			return;
+		}
+		String err = String(d.get("error", "Checkout failed"));
+		if (p_from_gate && gate_status_label) {
+			gate_status_label->set_text(err);
+		} else {
+			_cine_log("[color=#ff6b6b]" + err + "[/color]");
+		}
+	}
+}
+
+void ProjectManager::_on_gate_activate_license() {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty()) {
+		return;
+	}
+	String lic = gate_license_edit ? gate_license_edit->get_text().strip_edges() : bolu_license_key;
+	if (bolu_account_email.is_empty() && lic.is_empty()) {
+		_show_gate_notice(String::utf8("Please complete Step 1 (Register or Sign In) and Step 2 (Pay $25/yr or paste your Bólú License Key)."), true);
+		if (gate_email_edit) {
+			gate_email_edit->grab_focus();
+		}
+		return;
+	}
+	if (lic.is_empty()) {
+		_show_gate_notice(String::utf8("Remaining in Step 2: please paste your 1-Year Bólú License Key or click 'Pay 1-Year License ($25/yr with Square)' above."), true);
+		if (gate_license_edit) {
+			gate_license_edit->grab_focus();
+		}
+		return;
+	}
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("--license-key");
+	args.push_back(lic);
+	args.push_back("activate-license");
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			bolu_license_key = lic;
+			if (EditorSettings::get_singleton()) {
+				EditorSettings::get_singleton()->set_setting("bolu/cinema/license_key", lic);
+			}
+			_unlock_bolu_home();
+			return;
+		}
+		_show_gate_notice("License Activation Failed: " + String(d.get("error", "Invalid license key.")), true);
+	} else {
+		_show_gate_notice("Could not verify license right now. Check your internet connection.", true);
+	}
+}
+
+void ProjectManager::_on_cine_refresh_wallet() {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty() || bolu_account_email.is_empty()) {
+		return;
+	}
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("--account");
+	args.push_back(bolu_account_email);
+	args.push_back("wallet");
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			bolu_wallet_usd = double(d.get("balance_usd", 0.0));
+			if (cine_wallet_label) {
+				cine_wallet_label->set_text(vformat("Wallet: $%.2f", bolu_wallet_usd));
+			}
+		}
+	}
+}
+
+void ProjectManager::_on_cine_duration_changed(double p_val) {
+	if (!cine_cost_label) {
+		return;
+	}
+	int secs = MAX(1, MIN(15, (int)Math::round(p_val)));
+	cine_cost_label->set_text(vformat("Est. Video Cost: $%.2f (%ds x $0.90/s)", secs * 0.90, secs));
+}
+
+void ProjectManager::_on_cine_story_assist(const String &p_mode) {
+	String bridge = _resolve_bolu_bridge();
+	if (bridge.is_empty() || !cine_prompt_edit) {
+		return;
+	}
+	String cur = cine_prompt_edit->get_text();
+	String tmp = _ensure_bolu_media_dir("tmp").path_join("pm_story_in.txt");
+	{
+		Ref<FileAccess> fa = FileAccess::open(tmp, FileAccess::WRITE);
+		if (fa.is_valid()) {
+			fa->store_string(cur);
+		}
+	}
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("assist");
+	args.push_back("--mode");
+	args.push_back(p_mode);
+	args.push_back("--prompt");
+	args.push_back(cur.strip_edges().left(600));
+	args.push_back("--content-file");
+	args.push_back(tmp);
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (code == 0 && parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		if (d.get("ok", false)) {
+			String txt = String(d.get("text", "")).strip_edges();
+			if (p_mode == "story_summarize") {
+				_cine_log(String::utf8("[color=#6ee7b7]AI Story Summary (FREE):[/color]\n") + txt);
+			} else if (!txt.is_empty()) {
+				cine_prompt_edit->set_text(txt);
+				_cine_log(String::utf8("[color=#6ee7b7]Story updated by Free Bólú AI.[/color]"));
+			}
+			return;
+		}
+	}
+	_cine_log("[color=#ff6b6b]AI Story error:[/color] " + out.strip_edges().right(300));
+}
+
+void ProjectManager::_on_cine_gen_voice() {
+	String bridge = _resolve_bolu_bridge();
+	String txt = cine_prompt_edit ? cine_prompt_edit->get_text().strip_edges() : String();
+	if (bridge.is_empty() || txt.is_empty()) {
+		_cine_log("[color=#ff6b6b]Enter text in the prompt box first.[/color]");
+		return;
+	}
+	String out_path = _ensure_bolu_media_dir("voices").path_join("sunny_" + itos(OS::get_singleton()->get_unix_time()) + ".wav");
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("voice");
+	args.push_back("--text");
+	args.push_back(txt);
+	args.push_back("--voice");
+	String voice_id = "sunny_narrator";
+	if (cine_voice_option && cine_voice_option->get_selected() >= 0) {
+		Variant vmeta = cine_voice_option->get_selected_metadata();
+		if (vmeta.get_type() == Variant::STRING && !String(vmeta).is_empty()) {
+			voice_id = String(vmeta);
+		}
+	}
+	args.push_back(voice_id);
+	args.push_back("--out");
+	args.push_back(out_path);
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	if (code == 0 && FileAccess::exists(out_path)) {
+		cine_last_voice_path = out_path;
+		_cine_log(String::utf8("[color=#6ee7b7]Free Sunny Voice saved:[/color] ") + out_path);
+		_on_cine_refresh_media_list();
+		OS::get_singleton()->shell_open("file://" + out_path);
+	} else {
+		_cine_log("[color=#ff6b6b]Voice error:[/color] " + out.strip_edges().right(300));
+	}
+}
+
+void ProjectManager::_on_cine_gen_picture() {
+	String bridge = _resolve_bolu_bridge();
+	String txt = cine_prompt_edit ? cine_prompt_edit->get_text().strip_edges() : String();
+	if (bridge.is_empty() || txt.is_empty()) {
+		_cine_log("[color=#ff6b6b]Enter a picture prompt first.[/color]");
+		return;
+	}
+	String out_path = _ensure_bolu_media_dir("pictures").path_join("bolu_pic_" + itos(OS::get_singleton()->get_unix_time()) + ".jpg");
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	args.push_back("picture");
+	args.push_back("--prompt");
+	args.push_back(txt);
+	args.push_back("--aspect");
+	args.push_back(cine_aspect_option ? cine_aspect_option->get_item_text(cine_aspect_option->get_selected()) : "16:9");
+	args.push_back("--out");
+	args.push_back(out_path);
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	if (code == 0 && FileAccess::exists(out_path)) {
+		_cine_log(String::utf8("[color=#6ee7b7]Free AI Picture saved:[/color] ") + out_path);
+		if (cine_pic_preview && FileAccess::exists(out_path)) {
+			Ref<Image> pic_img = Image::load_from_file(out_path);
+			if (pic_img.is_valid() && !pic_img->is_empty()) {
+				cine_pic_preview->set_texture(ImageTexture::create_from_image(pic_img));
+			}
+		}
+		_on_cine_refresh_media_list();
+		OS::get_singleton()->shell_open("file://" + out_path);
+	} else {
+		_cine_log("[color=#ff6b6b]Picture error:[/color] " + out.strip_edges().right(300));
+	}
+}
+
+void ProjectManager::_on_cine_gen_video() {
+	String bridge = _resolve_bolu_bridge();
+	String txt = cine_prompt_edit ? cine_prompt_edit->get_text().strip_edges() : String();
+	if (bridge.is_empty() || txt.is_empty()) {
+		_cine_log("[color=#ff6b6b]Enter a video prompt first.[/color]");
+		return;
+	}
+	int dur = cine_duration_spin ? MAX(1, MIN(15, (int)Math::round(cine_duration_spin->get_value()))) : 5;
+	String out_path = _ensure_bolu_media_dir("videos").path_join("bolu_video_" + itos(OS::get_singleton()->get_unix_time()) + ".mp4");
+	List<String> args;
+	args.push_back(bridge);
+	args.push_back("--cloud-url");
+	args.push_back("https://bolu.grrn.ng");
+	if (!bolu_license_key.is_empty()) {
+		args.push_back("--license-key");
+		args.push_back(bolu_license_key);
+	}
+	if (!bolu_account_email.is_empty()) {
+		args.push_back("--account");
+		args.push_back(bolu_account_email);
+	}
+	args.push_back("video");
+	args.push_back("--prompt");
+	args.push_back(txt);
+	args.push_back("--duration");
+	args.push_back(itos(dur));
+	args.push_back("--aspect");
+	args.push_back(cine_aspect_option ? cine_aspect_option->get_item_text(cine_aspect_option->get_selected()) : "16:9");
+	args.push_back("--resolution");
+	args.push_back(cine_res_option ? cine_res_option->get_item_text(cine_res_option->get_selected()) : "720P");
+	args.push_back("--out");
+	args.push_back(out_path);
+	String out;
+	int code = 0;
+	OS::get_singleton()->execute("python3", args, &out, &code, true);
+	if (code == 0 && FileAccess::exists(out_path)) {
+		_on_cine_refresh_wallet();
+		_cine_log(String::utf8("[color=#6ee7b7]Live AI Video saved:[/color] ") + out_path);
+		_on_cine_refresh_media_list();
+		OS::get_singleton()->shell_open("file://" + out_path);
+		return;
+	}
+	Variant parsed = JSON::parse_string(out.strip_edges());
+	if (parsed.get_type() == Variant::DICTIONARY) {
+		Dictionary d = parsed;
+		String emsg = String(d.get("error", ""));
+		if (!emsg.is_empty()) {
+			_cine_log("[color=#ff6b6b]" + emsg + "[/color]");
+			return;
+		}
+	}
+	_cine_log("[color=#ff6b6b]Video note:[/color] " + out.strip_edges().right(350));
 }
 
 // Object methods.
@@ -1506,6 +2964,13 @@ ProjectManager::ProjectManager() {
 		quick_settings_button->set_text(TTRC("Settings"));
 		right_hbox->add_child(quick_settings_button);
 		quick_settings_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_show_quick_settings));
+
+		sign_out_button = memnew(Button);
+		sign_out_button->set_flat(true);
+		sign_out_button->set_text("Sign Out");
+		sign_out_button->add_theme_color_override("font_color", Color(0.95, 0.55, 0.45));
+		right_hbox->add_child(sign_out_button);
+		sign_out_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_on_bolu_sign_out));
 
 		if (can_expand) {
 			// Add spacer to avoid other controls under the window minimize/maximize/close buttons (right side).
@@ -1727,12 +3192,12 @@ ProjectManager::ProjectManager() {
 			erase_missing_btn->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_erase_missing_projects));
 			sidebar_buttons_containter->add_child(erase_missing_btn);
 
-			donate_btn = memnew(Button);
-			donate_btn->set_text(TTRC("Donate"));
-			donate_btn->connect(SceneStringName(pressed), callable_mp(this, &ProjectManager::_open_donate_page));
-			project_list_sidebar->add_child(donate_btn);
+			donate_btn = nullptr;
 		}
 	}
+
+	// Native Bolu Cinematic Studio Homepage (right between Projects and Asset Store — zero website!)
+	_build_bolu_cinematic_home();
 
 	// Asset store view.
 	if (AssetLibraryEditorPlugin::is_available()) {
@@ -1746,6 +3211,17 @@ ProjectManager::ProjectManager() {
 		Button *asset_library_toggle = _add_main_view(MAIN_VIEW_ASSETLIB, TTRC("Asset Store"), Ref<Texture2D>(), asset_library_filler);
 		asset_library_toggle->set_disabled(true);
 		asset_library_toggle->set_tooltip_text(TTRC("Asset Store not available (due to using Web editor, or because SSL support disabled)."));
+	}
+
+	// Build First-Launch 1-Year License Activation Gate (locks both Projects & Bolu Cinematic Studio until activated)
+	_build_license_gate_panel();
+	if (_check_saved_license_on_startup()) {
+		_unlock_bolu_home();
+	} else {
+		main_vbox->hide();
+		if (license_gate_panel) {
+			license_gate_panel->show();
+		}
 	}
 
 	// Footer bar.
